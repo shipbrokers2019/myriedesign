@@ -352,7 +352,7 @@
     </div>
     <div style="display:flex;align-items:center;gap:8px">
       <!-- Versión: se cambia en cada actualización, para saber si el celular ya tiene la última. -->
-      <small id="app-version" style="color:var(--muted);font-size:.7rem">v. 11/11/26</small>
+      <small id="app-version" style="color:var(--muted);font-size:.7rem">v. 14/11/26</small>
       <button class="btn secondary small" onclick="doLogout()">Salir</button>
     </div>
   </div>
@@ -3162,7 +3162,11 @@ function mensajeSeguimientoCot(c){
   return saludoSegunHora()+'. Le escribimos de Myriedesign.\n\n'+
     'Queríamos saber si pudo revisar la cotización que le enviamos ('+
     productosCortos(c.items)+', total *$'+Number(c.total||0).toFixed(2)+'*).\n\n'+
-    'Si tiene alguna duda o desea hacer algún cambio, con gusto le ayudamos. ¡Quedamos atentos!';
+    'Si tiene alguna duda o desea hacer algún cambio, con gusto le ayudamos. ¡Quedamos atentos!\n\n'+
+    'Puede contactarnos: wa.me/584143939905\n\n'+
+    'Le dejamos el catálogo actualizado:\n'+
+    '*PERSONALIZADAS CATÁLOGO*\n'+
+    'https://drive.google.com/file/d/1BrFP1DWBJ5XVphT1dmZ1eZOaP6jSRXRA/view?usp=drivesdk';
 }
 
 let fichaHoyActual = null;
