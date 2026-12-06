@@ -575,7 +575,7 @@
       </div>
       <div class="clientes-acciones">
         <small class="hint" id="clientes-contador"></small>
-        <button type="button" class="btn secondary small" onclick="exportarCSVVentas()">⬇ CSV</button>
+        <button type="button" class="btn secondary small" onclick="exportarPDFVentas()" title="Generar reporte ordenado en PDF">📄 PDF</button>
         <button type="button" class="btn secondary small" id="respaldo-exportar-btn" onclick="exportarRespaldoJSON()" title="Descargar respaldo completo en JSON">⬇ Respaldo</button>
         <button type="button" class="btn secondary small" id="respaldo-importar-btn" onclick="document.getElementById('respaldo-importar-file').click()" title="Restaurar respaldo completo desde JSON">⬆ Restaurar</button>
         <input type="file" id="respaldo-importar-file" accept=".json,application/json" class="hidden" onchange="importarRespaldoJSON(this)">
@@ -3154,18 +3154,154 @@ function waResumenVenta(id){
 }
 function copiarResumen(){ copiarTexto(document.getElementById('resumen-texto')); }
 
-/* -------------------- 12) CSV Y LISTA DE FABRICACIÓN (desde la lista de Ventas) --------------------
-   Reemplazan a las viejas pestañas Reportes y Nombres/Dijes: usan lo que esté filtrado
-   en la lista (filtro, fechas y buscador). */
+/* -------------------- 12) PDF Y LISTA DE FABRICACIÓN (desde la lista de Ventas) --------------------
+   Usan lo que esté filtrado en la lista (filtro, fechas y buscador). */
 function ventasFiltradasLista(){
-  const ids = {};
-  clientesFiltrados.forEach(function(r){ if(r.tipo === 'venta') ids[r.id] = true; });
-  return todasLasVentas.filter(function(v){ return ids[v.id]; });
+  const mapa = {};
+  todasLasVentas.forEach(function(v){ mapa[v.id] = v; });
+  return clientesFiltrados
+    .filter(function(r){ return r.tipo === 'venta' && mapa[r.id]; })
+    .map(function(r){ return mapa[r.id]; });
 }
-function exportarCSVVentas(){
+function exportarPDFVentas(){
   const ventas = ventasFiltradasLista();
-  if(ventas.length === 0){ alert('No hay ventas en la lista para descargar.'); return; }
-  descargarRespaldoVentasCSV(ventas, 'ventas_myriedesign_'+hoyISO()+'.csv');
+  if(ventas.length === 0){ alert('No hay ventas en la lista para generar el PDF.'); return; }
+
+  const filtroNombres = {
+    todos:'Todas las ventas', deben:'Con saldo pendiente', negociando:'Negociando',
+    vendido:'Vendido', fabricacion:'En fabricación', listo:'Listo', entregado:'Entregado'
+  };
+  const textoBusq = (document.getElementById('clientes-buscar').value || '').trim();
+  const desde = document.getElementById('clientes-desde').value;
+  const hasta = document.getElementById('clientes-hasta').value;
+  const etiquetas = [];
+  if(textoBusq){
+    etiquetas.push('Búsqueda: "'+textoBusq+'"');
+  } else {
+    etiquetas.push('Filtro: '+(filtroNombres[filtroClientes] || filtroClientes));
+    if(desde || hasta){
+      const tipoF = fechasPorClientes === 'entrega' ? 'Entrega' : 'Venta';
+      etiquetas.push(tipoF+': '+(desde ? fmtFecha(desde) : 'inicio')+' al '+(hasta ? fmtFecha(hasta) : 'hoy'));
+    }
+  }
+
+  let totalVendido = 0, totalAbonado = 0, totalSaldo = 0;
+  const filasHtml = ventas.map(function(v, idx){
+    const total = Number(v.total || 0);
+    const abonado = (v.abonos || []).reduce(function(s,a){ return s + Number(a.monto || 0); }, 0);
+    const saldo = total - abonado;
+    totalVendido += total;
+    totalAbonado += abonado;
+    totalSaldo += Math.max(0, saldo);
+
+    const contacto = [
+      v.celular ? 'Tel: '+escapeHtml(v.celular) : '',
+      v.cedula ? 'ID: '+escapeHtml(v.cedula) : '',
+      v.empresaEnvio ? 'Envío: '+escapeHtml(v.empresaEnvio) : ''
+    ].filter(Boolean).join('<br>');
+
+    const fechas = [
+      v.fechaVenta ? '<b>Venta:</b> '+fmtFecha(v.fechaVenta) : '',
+      v.fechaEntrega ? '<b>Entrega:</b> '+fmtFecha(v.fechaEntrega) : '',
+      v.fechaEnvio ? '<b>Enviado:</b> '+fmtFecha(v.fechaEnvio) : ''
+    ].filter(Boolean).join('<br>');
+
+    const piezas = (v.items || []).map(function(it, i){
+      const cant = Number(it.cantidad || 1);
+      const det = camposArray(it).map(escapeHtml).join(' · ');
+      const notas = it.notas ? ' <i>('+escapeHtml(it.notas)+')</i>' : '';
+      return '<div class="pieza">' +
+        '<b>'+(i+1)+'. '+escapeHtml(tipoPiezaTexto(it.tipo))+'</b>' +
+        (cant > 1 ? ' <span class="cant">x'+cant+'</span>' : '') +
+        (det ? ' — '+det : '') + notas +
+        '</div>';
+    }).join('') || '<span class="muted">Sin piezas</span>';
+
+    const stClass = 'st-'+(v.status || 'Aprobado');
+    const saldoHtml = saldo > 0.004
+      ? '<span class="debe">$'+saldo.toFixed(2)+'</span>'
+      : '<span class="pagado">Pagado</span>';
+
+    return '<tr>' +
+      '<td class="num">'+(idx+1)+'</td>' +
+      '<td><div class="cli-nom">'+escapeHtml(v.nombre || '(sin nombre)')+'</div>'+(contacto ? '<div class="sub">'+contacto+'</div>' : '')+'</td>' +
+      '<td class="sub">'+fechas+'</td>' +
+      '<td><span class="badge '+stClass+'">'+escapeHtml(statusTexto(v.status))+'</span></td>' +
+      '<td>'+piezas+'</td>' +
+      '<td class="num">$'+total.toFixed(2)+'</td>' +
+      '<td class="num">$'+abonado.toFixed(2)+'</td>' +
+      '<td class="num">'+saldoHtml+'</td>' +
+      '</tr>';
+  }).join('');
+
+  const tituloArchivo = 'Reporte_Ventas_Myriedesign_'+hoyLocalISO();
+  const docHtml = '<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8">' +
+    '<title>'+escapeHtml(tituloArchivo)+'</title>' +
+    '<style>' +
+      '*{box-sizing:border-box;margin:0;padding:0}' +
+      'body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;color:#1F172A;background:#fff;padding:18px;font-size:12px;line-height:1.4}' +
+      '.topbar{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #7E22CE;padding-bottom:10px;margin-bottom:14px;gap:12px}' +
+      '.brand{font-size:18px;font-weight:800;color:#581C87;letter-spacing:.3px}' +
+      '.meta{font-size:11px;color:#4B5563;margin-top:3px}' +
+      '.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:14px}' +
+      '.kpi{border:1px solid #E5E7EB;border-radius:8px;padding:8px 10px;background:#FAF5FF}' +
+      '.kpi small{display:block;font-size:10px;color:#6B7280;text-transform:uppercase;letter-spacing:.4px}' +
+      '.kpi b{display:block;font-size:15px;margin-top:2px;color:#111827}' +
+      '.kpi.debe-box b{color:#BE123C}' +
+      '.kpi.ok-box b{color:#15803D}' +
+      'table{width:100%;border-collapse:collapse;font-size:11px}' +
+      'th{background:#581C87;color:#fff;text-align:left;padding:7px 6px;font-weight:700;font-size:10.5px;text-transform:uppercase;letter-spacing:.3px}' +
+      'td{border-bottom:1px solid #E5E7EB;padding:7px 6px;vertical-align:top}' +
+      'tr:nth-child(even) td{background:#F9FAFB}' +
+      'tr{page-break-inside:avoid}' +
+      '.num{text-align:right;white-space:nowrap}' +
+      '.cli-nom{font-weight:700;font-size:11.5px;color:#111827}' +
+      '.sub{font-size:10.5px;color:#4B5563;margin-top:2px}' +
+      '.pieza{margin-bottom:3px}.pieza:last-child{margin-bottom:0}' +
+      '.cant{background:#EDE9FE;color:#5B21B6;padding:0 4px;border-radius:4px;font-weight:700;font-size:10px}' +
+      '.badge{display:inline-block;padding:2px 7px;border-radius:999px;font-size:10px;font-weight:700;white-space:nowrap}' +
+      '.st-Aprobado{background:#FCE7F3;color:#9D174D}' +
+      '.st-Fabricacion{background:#F3E8FF;color:#6B21A8}' +
+      '.st-Listo{background:#E0E7FF;color:#3730A3}' +
+      '.st-Enviado{background:#DCFCE7;color:#166534}' +
+      '.debe{color:#BE123C;font-weight:700}' +
+      '.pagado{color:#15803D;font-weight:700}' +
+      '.muted{color:#9CA3AF}' +
+      '.acciones{display:flex;gap:8px;margin-bottom:12px}' +
+      '.btn-p{background:#7E22CE;color:#fff;border:none;border-radius:8px;padding:8px 14px;font-weight:700;font-size:12px;cursor:pointer}' +
+      '.btn-c{background:#F3F4F6;color:#111827;border:1px solid #D1D5DB;border-radius:8px;padding:8px 14px;font-weight:600;font-size:12px;cursor:pointer}' +
+      '@media print{body{padding:0}.no-print{display:none!important}th{-webkit-print-color-adjust:exact;print-color-adjust:exact}.badge,.kpi,tr:nth-child(even) td{-webkit-print-color-adjust:exact;print-color-adjust:exact}@page{size:landscape;margin:10mm}}' +
+    '</style></head><body>' +
+    '<div class="acciones no-print">' +
+      '<button class="btn-p" onclick="window.print()">🖨 Imprimir / Guardar como PDF</button>' +
+      '<button class="btn-c" onclick="window.close()">✕ Cerrar</button>' +
+    '</div>' +
+    '<div class="topbar">' +
+      '<div><div class="brand">✦ MYRIEDESIGN — Reporte de Ventas</div>' +
+      '<div class="meta">'+escapeHtml(etiquetas.join(' · '))+'</div></div>' +
+      '<div class="meta" style="text-align:right"><b>Emitido:</b> '+fmtFecha(hoyLocalISO())+'<br><b>Registros:</b> '+ventas.length+'</div>' +
+    '</div>' +
+    '<div class="kpis">' +
+      '<div class="kpi"><small>Ventas</small><b>'+ventas.length+'</b></div>' +
+      '<div class="kpi"><small>Total vendido</small><b>$'+totalVendido.toFixed(2)+'</b></div>' +
+      '<div class="kpi ok-box"><small>Total abonado</small><b>$'+totalAbonado.toFixed(2)+'</b></div>' +
+      '<div class="kpi '+(totalSaldo>0.004?'debe-box':'ok-box')+'"><small>Saldo pendiente</small><b>$'+totalSaldo.toFixed(2)+'</b></div>' +
+    '</div>' +
+    '<table><thead><tr>' +
+      '<th class="num">#</th><th>Cliente</th><th>Fechas</th><th>Estado</th><th>Detalle de piezas</th>' +
+      '<th class="num">Total</th><th class="num">Abonado</th><th class="num">Saldo</th>' +
+    '</tr></thead><tbody>'+filasHtml+'</tbody></table>' +
+    '<script>window.onload=function(){setTimeout(function(){window.print();},250);};<\/script>' +
+    '</body></html>';
+
+  const w = window.open('', '_blank');
+  if(!w){
+    alert('El navegador bloqueó la ventana emergente del PDF. Permití ventanas emergentes para esta página e intentá de nuevo.');
+    return;
+  }
+  w.document.open();
+  w.document.write(docHtml);
+  w.document.close();
 }
 /* Lista de piezas en fabricación para montar en las cadenas: Myried se la manda a su propio
    WhatsApp. Usa lo filtrado en Ventas (filtro Fabricación, fechas y buscador). Ordenada de la
