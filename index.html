@@ -592,9 +592,12 @@
       </div>
       <div id="ventas-list"><div class="empty-state">Cargando...</div></div>
     </div>
-    <details class="card mas-opciones" ontoggle="if(this.open){ elegirTipoBorrar(tipoBorrar); rellenarFormNegocio(); }">
+    <details class="card mas-opciones" ontoggle="if(this.open){ elegirTipoBorrar(tipoBorrar); rellenarFormNegocio(); actualizarConteoFotosViejas(); }">
       <summary>Más opciones</summary>
-      <div class="section-title" style="margin-top:4px">Datos del negocio (mensajes y catálogo)</div>
+      <div class="section-title" style="margin-top:4px">Optimizar fotos en Firebase</div>
+      <small class="hint" id="fotos-migrar-info">Mueve las fotos guardadas dentro de las ventas a una subcolección para que la lista cargue más rápido.</small>
+      <button type="button" class="btn secondary full" id="fotos-migrar-btn" style="margin-top:8px" onclick="migrarFotosViejas()">⚡ Optimizar fotos viejas</button>
+      <div class="section-title">Datos del negocio (mensajes y catálogo)</div>
       <small class="hint">Se guardan en Firebase para ambos celulares y se usan en los mensajes de cotización, pedido listo y seguimiento.</small>
       <div class="row" style="margin-top:6px">
         <div><label>Método de pago</label><input type="text" id="neg-metodo" placeholder="Pago Movil"></div>
@@ -896,12 +899,14 @@ let unsubTasaBcv = null;
 let unsubCotizaciones = null;
 let unsubVentas = null;
 let unsubNegocio = null;
+let fotosCachePorVenta = {};
 
 function limpiarListenersFirestore(){
   if(unsubTasaBcv){ unsubTasaBcv(); unsubTasaBcv = null; }
   if(unsubCotizaciones){ unsubCotizaciones(); unsubCotizaciones = null; }
   if(unsubVentas){ unsubVentas(); unsubVentas = null; }
   if(unsubNegocio){ unsubNegocio(); unsubNegocio = null; }
+  fotosCachePorVenta = {};
 }
 
 function initFirebase(){
@@ -2046,27 +2051,35 @@ function exportarRespaldoJSON(){
     const ventas = leerColeccion(snaps[0]);
     const cotizaciones = leerColeccion(snaps[1]);
     const config = leerColeccion(snaps[2]);
-    const respaldo = {
-      app: 'Myriedesign - Control de Ventas',
-      formato: 1,
-      versionApp: 'v1.1',
-      exportadoEn: new Date().toISOString(),
-      exportadoPor: currentUser.email || '',
-      ventas: ventas,
-      cotizaciones: cotizaciones,
-      config: config
-    };
-    const json = JSON.stringify(respaldo);
-    const blob = new Blob([json], { type: 'application/json;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'respaldo_completo_myriedesign_'+hoyLocalISO()+'.json';
-    document.body.appendChild(a); a.click(); document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    const resumen = ventas.length+' ventas, '+cotizaciones.length+' cotizaciones y '+config.length+' config';
-    setEstadoRespaldo('✓ Último respaldo exportado: '+resumen+'.', false);
-    mostrarToast('Respaldo completo descargado ✓\n\nIncluye: '+resumen+' (con abonos y fotos).');
+    // Si alguna venta ya tiene las fotos en subcolección, las incluimos en el respaldo JSON.
+    const conExternas = ventas.filter(function(v){ return v.fotosExternas && !contarFotosObj(v.fotos); });
+    return Promise.all(conExternas.map(function(v){
+      return cargarFotosVentaRemoto(v.id).then(function(f){
+        if(contarFotosObj(f) > 0) v.fotos = f;
+      });
+    })).then(function(){
+      const respaldo = {
+        app: 'Myriedesign - Control de Ventas',
+        formato: 1,
+        versionApp: 'v1.1',
+        exportadoEn: new Date().toISOString(),
+        exportadoPor: currentUser.email || '',
+        ventas: ventas,
+        cotizaciones: cotizaciones,
+        config: config
+      };
+      const json = JSON.stringify(respaldo);
+      const blob = new Blob([json], { type: 'application/json;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'respaldo_completo_myriedesign_'+hoyLocalISO()+'.json';
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      const resumen = ventas.length+' ventas, '+cotizaciones.length+' cotizaciones y '+config.length+' config';
+      setEstadoRespaldo('✓ Último respaldo exportado: '+resumen+'.', false);
+      mostrarToast('Respaldo completo descargado ✓\n\nIncluye: '+resumen+' (con abonos y fotos).');
+    });
   }).catch(function(err){
     setEstadoRespaldo('', false);
     mostrarToast('Error exportando respaldo: '+(err.message || err));
@@ -2152,7 +2165,20 @@ function importarRespaldoJSON(inputEl){
           const id = copia.id ? String(copia.id) : '';
           delete copia.id;
           const ref = id ? db.collection(op.col).doc(id) : db.collection(op.col).doc();
-          batch.set(ref, deserializarDocFirestore(copia));
+          if(op.col === 'ventas' && contarFotosObj(copia.fotos) > 0){
+            const fotosObj = {
+              productoFinal: Array.isArray(copia.fotos.productoFinal) ? copia.fotos.productoFinal : [],
+              guiaEnvio: Array.isArray(copia.fotos.guiaEnvio) ? copia.fotos.guiaEnvio : []
+            };
+            delete copia.fotos;
+            copia.fotosExternas = true;
+            copia.fotosCount = contarFotosObj(fotosObj);
+            copia.fotosProductoCount = fotosObj.productoFinal.length;
+            batch.set(ref, deserializarDocFirestore(copia));
+            batch.set(ref.collection('fotos').doc('galeria'), fotosObj);
+          } else {
+            batch.set(ref, deserializarDocFirestore(copia));
+          }
         });
         return batch.commit();
       });
@@ -2277,11 +2303,16 @@ function borrarPorPeriodo(){
     const coleccion = (tipo === 'cotizaciones') ? 'cotizaciones' : 'ventas';
     if(tipo === 'cotizaciones') descargarRespaldoCotizacionesCSV(lista);
     else descargarRespaldoVentasCSV(lista);
-    // Firestore acepta máximo 500 operaciones por batch: se borra por tandas.
+    // Firestore acepta máximo 500 operaciones por batch: se borra por tandas (250 si incluye subcolección de fotos).
+    const paso = (coleccion === 'ventas') ? 250 : 500;
     const tandas = [];
-    for(let i = 0; i < lista.length; i += 500){
+    for(let i = 0; i < lista.length; i += paso){
       const batch = db.batch();
-      lista.slice(i, i+500).forEach(function(r){ batch.delete(db.collection(coleccion).doc(r.id)); });
+      lista.slice(i, i+paso).forEach(function(r){
+        const ref = db.collection(coleccion).doc(r.id);
+        batch.delete(ref);
+        if(coleccion === 'ventas') batch.delete(ref.collection('fotos').doc('galeria'));
+      });
       tandas.push(batch.commit());
     }
     return confirmarEscritura(Promise.all(tandas)).then(function(){
@@ -2598,7 +2629,21 @@ function abrirFormVenta(id, cotizacionPrellenada){
     document.getElementById('v-total-bs').value = (v.totalBs !== undefined && v.totalBs !== null) ? v.totalBs : '';
     ventaItems = JSON.parse(JSON.stringify(v.items || []));
     ventaAbonos = JSON.parse(JSON.stringify(v.abonos || []));
-    ventaFotos = JSON.parse(JSON.stringify(v.fotos || { productoFinal: [], guiaEnvio: [] }));
+    if(v.fotosExternas){
+      if(fotosCachePorVenta[id]){
+        ventaFotos = JSON.parse(JSON.stringify(fotosCachePorVenta[id]));
+      } else {
+        ventaFotos = { productoFinal: [], guiaEnvio: [] };
+        cargarFotosVentaRemoto(id).then(function(f){
+          if(ventaActualId === id){
+            ventaFotos = JSON.parse(JSON.stringify(f));
+            renderFotosVenta();
+          }
+        });
+      }
+    } else {
+      ventaFotos = JSON.parse(JSON.stringify(v.fotos || { productoFinal: [], guiaEnvio: [] }));
+    }
     cotizacionOrigenId = null;
   } else {
     document.getElementById('modal-venta-titulo').textContent = 'Nueva venta';
@@ -2795,7 +2840,11 @@ function archivosFotosListo(d){
 function compartirListo(fuente){
   const d = datosAvisoListo(fuente);
   if(!d) return;
-  archivosFotosListo(d).then(function(files){
+  const v = (fuente !== 'modal') ? todasLasVentas.find(function(x){ return x.id === fuente; }) : null;
+  const obtenerFotos = (v && v.fotosExternas && (!d.fotos || !d.fotos.length))
+    ? cargarFotosVentaRemoto(v.id).then(function(f){ d.fotos = f.productoFinal || []; return d; })
+    : Promise.resolve(d);
+  obtenerFotos.then(function(datos){ return archivosFotosListo(datos); }).then(function(files){
     if(!files.length){ mostrarToast('Esta venta no tiene fotos de producto terminado.'); return; }
     if(!navigator.canShare || !navigator.canShare({ files: files })){
       mostrarToast('Este navegador no permite compartir fotos. Usá "Avisar que está listo" y adjuntá la foto en el chat.');
@@ -3017,10 +3066,101 @@ function recalcularSaldoModal(){
   actualizarResumenesVenta();
 }
 
-/* -------------------- 9) FOTOS (se suben desde el celular, se comprimen en el navegador
-   y se guardan directo en Firestore como imagen chica — nada de Firebase Storage, nada
-   de tarjeta, y las ve el otro celular también. Se sigue aceptando el formato viejo
-   (un link de texto) por si había ventas guardadas con ese método antes. -------------------- */
+/* -------------------- 9) FOTOS (subcolección ventas/{id}/fotos/galeria)
+   Se comprimen en el navegador y se guardan en una subcolección aparte para que el listado
+   de ventas no descargue todas las imágenes al abrir la app. Retrocompatible con ventas
+   viejas que todavía tienen "fotos" dentro del documento principal. -------------------- */
+function contarFotosObj(f){
+  return ((f && f.productoFinal) ? f.productoFinal.length : 0) + ((f && f.guiaEnvio) ? f.guiaEnvio.length : 0);
+}
+function cargarFotosVentaRemoto(ventaId){
+  if(fotosCachePorVenta[ventaId]) return Promise.resolve(fotosCachePorVenta[ventaId]);
+  if(!db) return Promise.resolve({ productoFinal: [], guiaEnvio: [] });
+  return db.collection('ventas').doc(ventaId).collection('fotos').doc('galeria').get().then(function(doc){
+    const d = doc.exists ? (doc.data() || {}) : {};
+    const res = {
+      productoFinal: Array.isArray(d.productoFinal) ? d.productoFinal : [],
+      guiaEnvio: Array.isArray(d.guiaEnvio) ? d.guiaEnvio : []
+    };
+    fotosCachePorVenta[ventaId] = res;
+    return res;
+  }).catch(function(err){
+    console.error('No se pudieron cargar fotos de venta '+ventaId+':', err);
+    return { productoFinal: [], guiaEnvio: [] };
+  });
+}
+function ventasConFotosIncrustadas(){
+  return todasLasVentas.filter(function(v){ return contarFotosObj(v.fotos) > 0; });
+}
+function actualizarConteoFotosViejas(){
+  const info = document.getElementById('fotos-migrar-info');
+  const btn = document.getElementById('fotos-migrar-btn');
+  if(!info || !btn) return;
+  const pendientes = ventasConFotosIncrustadas().length;
+  if(pendientes === 0){
+    info.textContent = '✓ Todas las ventas con fotos ya están optimizadas.';
+    btn.disabled = true;
+    btn.textContent = '✓ Fotos optimizadas';
+  } else {
+    info.textContent = 'Hay '+pendientes+' venta'+(pendientes===1?'':'s')+' con fotos guardadas en el documento principal. Optimizarlas acelera la carga de la app.';
+    btn.disabled = false;
+    btn.textContent = '⚡ Optimizar '+pendientes+' venta'+(pendientes===1?'':'s');
+  }
+}
+let migrandoFotos = false;
+function migrarFotosViejas(){
+  if(migrandoFotos) return;
+  const lista = ventasConFotosIncrustadas();
+  if(lista.length === 0){ mostrarToast('No hay fotos viejas pendientes por optimizar.'); return; }
+  if(!confirm('Se moverán las fotos de '+lista.length+' ventas a su subcolección para acelerar la app.\n\nRecomendación: si aún no descargaste un Respaldo JSON hoy, hazlo primero.\n\n¿Continuar con la optimización?')) return;
+  migrandoFotos = true;
+  const btn = document.getElementById('fotos-migrar-btn');
+  const info = document.getElementById('fotos-migrar-info');
+  if(btn) btn.disabled = true;
+  let migradas = 0;
+  let cadena = Promise.resolve();
+  lista.forEach(function(v, idx){
+    cadena = cadena.then(function(){
+      if(info) info.textContent = '⏳ Optimizando '+(idx+1)+' de '+lista.length+'...';
+      const fotosObj = {
+        productoFinal: Array.isArray(v.fotos && v.fotos.productoFinal) ? v.fotos.productoFinal : [],
+        guiaEnvio: Array.isArray(v.fotos && v.fotos.guiaEnvio) ? v.fotos.guiaEnvio : []
+      };
+      const nProd = fotosObj.productoFinal.length;
+      const nTotal = nProd + fotosObj.guiaEnvio.length;
+      const ref = db.collection('ventas').doc(v.id);
+      const batch = db.batch();
+      batch.set(ref.collection('fotos').doc('galeria'), {
+        productoFinal: fotosObj.productoFinal,
+        guiaEnvio: fotosObj.guiaEnvio,
+        actualizadoEn: firebase.firestore.FieldValue.serverTimestamp()
+      });
+      batch.update(ref, {
+        fotosExternas: true,
+        fotosCount: nTotal,
+        fotosProductoCount: nProd,
+        fotos: firebase.firestore.FieldValue.delete()
+      });
+      return batch.commit().then(function(){
+        fotosCachePorVenta[v.id] = fotosObj;
+        migradas++;
+      });
+    });
+  });
+  cadena.then(function(){
+    migrandoFotos = false;
+    actualizarConteoFotosViejas();
+    mostrarToast('✓ '+migradas+' ventas optimizadas. La app cargará más ligero.');
+  }).catch(function(err){
+    migrandoFotos = false;
+    actualizarConteoFotosViejas();
+    if(err && err.code === 'permission-denied'){
+      mostrarToast('Firebase bloqueó la subcolección de fotos (reglas de seguridad). Hay que permitir /ventas/{id}/fotos/{doc} en Firestore Rules.', 'error');
+    } else {
+      mostrarToast('Error optimizando fotos ('+migradas+' completadas): '+(err.message || err), 'error');
+    }
+  });
+}
 function comprimirImagen(file, maxDim, calidad){
   return new Promise(function(resolve, reject){
     const reader = new FileReader();
@@ -3094,6 +3234,10 @@ function guardarVenta(){
   if(piezaEditando !== null){ mostrarToast('Estás editando una pieza: tocá "Guardar cambios de la pieza" o "Cancelar" antes de guardar la venta.'); return; }
   if(ventaItems.length === 0){ mostrarToast('Agregá al menos un producto.'); return; }
 
+  const nProd = (ventaFotos.productoFinal||[]).length;
+  const nGuia = (ventaFotos.guiaEnvio||[]).length;
+  const nFotos = nProd + nGuia;
+
   const total = ventaItems.reduce(function(s,it){ return s + it.precio*it.cantidad; }, 0);
   const data = {
     nombre: nombre,
@@ -3109,14 +3253,16 @@ function guardarVenta(){
     fechaEnvio: document.getElementById('v-fecha-envio').value || null,
     totalBs: (function(){ const v = parseFloat(document.getElementById('v-total-bs').value); return isNaN(v) ? null : v; })(),
     abonos: ventaAbonos,
-    fotos: ventaFotos,
+    fotosExternas: nFotos > 0,
+    fotosCount: nFotos,
+    fotosProductoCount: nProd,
     actualizadoPor: currentUser.email,
     actualizadoEn: firebase.firestore.FieldValue.serverTimestamp()
   };
 
   // Firestore no deja guardar un documento de más de ~1MB. Si se agregaron muchas
   // fotos, avisamos antes de intentar guardar (en vez de un error raro de Firestore).
-  if(JSON.stringify(data.fotos).length > 900000){
+  if(JSON.stringify(ventaFotos).length > 900000){
     mostrarToast('Hay demasiadas fotos (o muy pesadas) para esta venta. Quitá alguna antes de guardar — con 2 o 3 por sección alcanza.');
     return;
   }
@@ -3128,34 +3274,70 @@ function guardarVenta(){
     guardandoVenta = false;
     bloquearBotonGuardando(btn, false, '✓ Guardar venta');
   };
-  let promesa;
+
+  const ventaRef = ventaActualId ? db.collection('ventas').doc(ventaActualId) : db.collection('ventas').doc();
+  const fotosRef = ventaRef.collection('fotos').doc('galeria');
+  const batch = db.batch();
   if(ventaActualId){
-    promesa = db.collection('ventas').doc(ventaActualId).update(data);
+    data.fotos = firebase.firestore.FieldValue.delete();
+    batch.update(ventaRef, data);
   } else {
     data.creadoPor = currentUser.email;
     data.creadoEn = firebase.firestore.FieldValue.serverTimestamp();
+    batch.set(ventaRef, data);
     if(cotizacionOrigenId){
-      // Operación atómica: crea la venta y marca la cotización como Convertida en un solo batch.
-      const batch = db.batch();
-      batch.set(db.collection('ventas').doc(), data);
       batch.update(db.collection('cotizaciones').doc(cotizacionOrigenId), { status: 'Convertida' });
-      promesa = batch.commit();
-    } else {
-      promesa = db.collection('ventas').doc().set(data);
     }
   }
-  confirmarEscritura(promesa).then(function(r){
+  if(nFotos > 0){
+    batch.set(fotosRef, {
+      productoFinal: ventaFotos.productoFinal,
+      guiaEnvio: ventaFotos.guiaEnvio,
+      actualizadoEn: firebase.firestore.FieldValue.serverTimestamp()
+    });
+  } else if(ventaActualId){
+    batch.delete(fotosRef);
+  }
+
+  confirmarEscritura(batch.commit()).then(function(r){
+    fotosCachePorVenta[ventaRef.id] = JSON.parse(JSON.stringify(ventaFotos));
     listoGuardar();
     if(r.aviso) mostrarToast('Venta guardada.'+r.aviso);
     cotizacionOrigenId = null;
     cerrarModalVenta();
-  }).catch(function(err){ listoGuardar(); mostrarToast('Error guardando venta: '+err.message); });
+  }).catch(function(err){
+    // Respaldo automático si las reglas de Firestore aún no permiten la subcolección /fotos:
+    if(err && err.code === 'permission-denied' && nFotos > 0){
+      const dataFallback = Object.assign({}, data, { fotos: ventaFotos, fotosExternas: false });
+      const b2 = db.batch();
+      if(ventaActualId){ b2.update(ventaRef, dataFallback); }
+      else {
+        b2.set(ventaRef, dataFallback);
+        if(cotizacionOrigenId) b2.update(db.collection('cotizaciones').doc(cotizacionOrigenId), { status: 'Convertida' });
+      }
+      return confirmarEscritura(b2.commit()).then(function(r2){
+        listoGuardar();
+        cotizacionOrigenId = null;
+        cerrarModalVenta();
+        mostrarToast('Venta guardada (fotos en modo clásico; faltan permisos de subcolección en Firestore).'+(r2.aviso||''));
+      }).catch(function(err2){ listoGuardar(); mostrarToast('Error guardando venta: '+err2.message); });
+    }
+    listoGuardar();
+    mostrarToast('Error guardando venta: '+err.message);
+  });
 }
 function eliminarVenta(){
   if(!ventaActualId) return;
   if(!confirm('¿Eliminar esta venta? Esta acción no se puede deshacer.')) return;
-  confirmarEscritura(db.collection('ventas').doc(ventaActualId).delete()).then(function(){ cerrarModalVenta(); })
-    .catch(function(err){ mostrarToast('Error eliminando la venta: '+err.message); });
+  const id = ventaActualId;
+  const ref = db.collection('ventas').doc(id);
+  const batch = db.batch();
+  batch.delete(ref);
+  batch.delete(ref.collection('fotos').doc('galeria'));
+  confirmarEscritura(batch.commit()).then(function(){
+    delete fotosCachePorVenta[id];
+    cerrarModalVenta();
+  }).catch(function(err){ mostrarToast('Error eliminando la venta: '+err.message); });
 }
 
 /* -------------------- 11) RESUMEN DE VENTA -------------------- */
@@ -3665,7 +3847,7 @@ function abrirFichaHoy(tipo, id){
       '</div>'+
       (v.status === 'Listo'
         ? botonesContacto(numeroWhatsApp(v.celular), mensajePedidoListo(datosAvisoListo(v.id)))+
-          (fotosDataUrl(v.fotos && v.fotos.productoFinal).length
+          ((fotosDataUrl(v.fotos && v.fotos.productoFinal).length || (v.fotosExternas && (v.fotosProductoCount > 0 || v.fotosCount > 0)))
             ? '<button class="btn secondary small full" style="margin-top:6px" onclick="compartirListo(\''+v.id+'\')">📤 Compartir foto + mensaje</button>'
             : '')
         : botonesContacto(numeroWhatsApp(v.celular), saldo > 0.004 ? mensajeRecordatorioPago(v, saldo) : ''));
