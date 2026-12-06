@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Myriedesign - Control de Ventas</title>
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -220,7 +220,7 @@
   .pill.etapa{color:var(--muted);border-color:var(--border);}
   .pill.wa{color:#D8B4FE;border-color:#9333EA80;background:#9333EA26;}
   .pills-derecha{margin-left:auto;}
-  .clientes-acciones{display:flex;align-items:center;gap:6px;margin-top:4px;}
+  .clientes-acciones{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:4px;}
   .clientes-acciones .hint{margin-right:auto;}
   .mas-opciones summary{cursor:pointer;color:var(--muted);font-weight:700;}
   .clientes-fechas{align-items:flex-end;margin-bottom:4px;}
@@ -317,6 +317,14 @@
   .hoy-detalle{font-size:.85rem;line-height:1.6;}
   .hoy-detalle .linea{display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid var(--border);padding:6px 0;}
   .hoy-detalle .linea span:first-child{color:var(--muted);}
+  #toast-container{position:fixed;left:50%;bottom:74px;transform:translateX(-50%);z-index:9999;display:flex;flex-direction:column;gap:8px;width:min(92vw,420px);pointer-events:none;}
+  .toast{pointer-events:auto;background:#1C1526EE;color:#fff;border:1px solid #C084FC88;border-left:4px solid #C084FC;border-radius:10px;padding:10px 14px;font-size:.86rem;line-height:1.35;box-shadow:0 8px 24px #00000080;white-space:pre-line;opacity:0;transform:translateY(10px);transition:opacity .2s ease,transform .2s ease;cursor:pointer;}
+  .toast.visible{opacity:1;transform:translateY(0);}
+  .toast.error{border-color:#FF2E9388;border-left-color:#FF2E93;}
+  #visor-foto{position:fixed;inset:0;background:#000000E6;z-index:10000;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;gap:12px;}
+  #visor-foto.hidden{display:none;}
+  #visor-foto img{max-width:94vw;max-height:80vh;object-fit:contain;border-radius:10px;box-shadow:0 12px 36px #000;}
+  #visor-foto .visor-bar{display:flex;gap:10px;align-items:center;}
 </style>
 </head>
 <body>
@@ -352,7 +360,7 @@
     </div>
     <div style="display:flex;align-items:center;gap:8px">
       <!-- Versión: se cambia en cada actualización, para saber si el celular ya tiene la última. -->
-      <small id="app-version" style="color:var(--muted);font-size:.7rem">v. 14/11/26</small>
+      <small id="app-version" style="color:var(--muted);font-size:.7rem">v1.1 · 06/12/26</small>
       <button class="btn secondary small" onclick="doLogout()">Salir</button>
     </div>
   </div>
@@ -376,7 +384,7 @@
       <div class="hoy-stat"><small>Seguimientos</small><b id="hoy-n-seguimientos">0</b></div>
       <div class="hoy-stat"><small>Por cobrar</small><b id="hoy-n-cobrar" style="color:var(--danger)">$0.00</b></div>
       <div class="hoy-stat"><small>En conversación</small><b id="hoy-n-conversacion">0</b></div>
-      <div class="hoy-stat"><small>Cobrado este mes</small><b id="hoy-n-cobrado" style="color:var(--success)">$0.00</b></div>
+      <div class="hoy-stat" style="cursor:pointer" onclick="abrirResumenMensual()" title="Ver cierre mensual"><small>Cobrado este mes ▸</small><b id="hoy-n-cobrado" style="color:var(--success)">$0.00</b></div>
     </div>
     <!-- Buscador (igual al de Ventas): mientras hay algo escrito, los resultados reemplazan las secciones. -->
     <div style="margin:0 12px">
@@ -575,8 +583,13 @@
       </div>
       <div class="clientes-acciones">
         <small class="hint" id="clientes-contador"></small>
-        <button type="button" class="btn secondary small" onclick="exportarCSVVentas()">⬇ CSV</button>
+        <button type="button" class="btn secondary small" onclick="abrirResumenMensual()" title="Ver cierre mensual de ventas y cobros">📊 Mes</button>
+        <button type="button" class="btn secondary small" onclick="exportarPDFVentas()" title="Generar reporte ordenado en PDF">📄 PDF</button>
+        <button type="button" class="btn secondary small" id="respaldo-exportar-btn" onclick="exportarRespaldoJSON()" title="Descargar respaldo completo en JSON">⬇ Respaldo</button>
+        <button type="button" class="btn secondary small" id="respaldo-importar-btn" onclick="document.getElementById('respaldo-importar-file').click()" title="Restaurar respaldo completo desde JSON">⬆ Restaurar</button>
+        <input type="file" id="respaldo-importar-file" accept=".json,application/json" class="hidden" onchange="importarRespaldoJSON(this)">
       </div>
+      <small class="hint" id="respaldo-estado"></small>
       <!-- Solo con el filtro Fabricación: lista para montar, que Myried se manda a su WhatsApp. -->
       <div class="row hidden" id="clientes-fabricacion-acciones" style="margin:6px 0">
         <button type="button" class="btn small" style="background:#7E22CE;color:#fff" onclick="enviarListaFabricacion()">💬 Enviar a WhatsApp</button>
@@ -584,8 +597,28 @@
       </div>
       <div id="ventas-list"><div class="empty-state">Cargando...</div></div>
     </div>
-    <details class="card mas-opciones" ontoggle="if(this.open) elegirTipoBorrar(tipoBorrar)">
+    <details class="card mas-opciones" ontoggle="if(this.open){ elegirTipoBorrar(tipoBorrar); rellenarFormNegocio(); actualizarConteoFotosViejas(); }">
       <summary>Más opciones</summary>
+      <div class="section-title" style="margin-top:4px">Optimizar fotos en Firebase</div>
+      <small class="hint" id="fotos-migrar-info">Mueve las fotos guardadas dentro de las ventas a una subcolección para que la lista cargue más rápido.</small>
+      <button type="button" class="btn secondary full" id="fotos-migrar-btn" style="margin-top:8px" onclick="migrarFotosViejas()">⚡ Optimizar fotos viejas</button>
+      <div class="section-title">Datos del negocio (mensajes y catálogo)</div>
+      <small class="hint">Se guardan en Firebase para ambos celulares y se usan en los mensajes de cotización, pedido listo y seguimiento.</small>
+      <div class="row" style="margin-top:6px">
+        <div><label>Método de pago</label><input type="text" id="neg-metodo" placeholder="Pago Movil"></div>
+        <div><label>Banco</label><input type="text" id="neg-banco" placeholder="Banesco"></div>
+      </div>
+      <div class="row">
+        <div><label>Cédula / RIF</label><input type="text" id="neg-ci" placeholder="12664111"></div>
+        <div><label>Teléfono Pago Móvil</label><input type="text" id="neg-telefono" placeholder="04143939905"></div>
+      </div>
+      <label>Empresas de envío</label>
+      <input type="text" id="neg-envios" placeholder="MRW, ZOOM, TEALCA">
+      <label>WhatsApp del negocio (ej. 584143939905)</label>
+      <input type="text" id="neg-whatsapp" placeholder="584143939905">
+      <label>Enlace del catálogo</label>
+      <input type="url" id="neg-catalogo" placeholder="https://drive.google.com/...">
+      <button type="button" class="btn secondary full" style="margin-top:10px" onclick="guardarConfigNegocio()">✓ Guardar datos del negocio</button>
       <div class="section-title">Borrar registros viejos</div>
       <label>Qué borrar</label>
       <div class="filtros" id="borrar-tipos">
@@ -845,6 +878,23 @@
   </div>
 </div>
 
+<!-- ====================== MODAL: CIERRE DEL MES ====================== -->
+<div id="modal-resumen-mes" class="modal-overlay hidden" onclick="if(event.target===this) cerrarResumenMensual()">
+  <div class="modal-box">
+    <div class="modal-header">
+      <h2>📊 Cierre del mes</h2>
+      <button class="close-x" onclick="cerrarResumenMensual()">✕</button>
+    </div>
+    <div class="row" style="align-items:center;margin-bottom:10px">
+      <button type="button" class="btn secondary small" style="flex:0 0 auto" onclick="cambiarMesResumen(-1)">◀</button>
+      <input type="month" id="mes-selector" onchange="renderResumenMensual()" style="flex:1;margin:0;text-align:center">
+      <button type="button" class="btn secondary small" style="flex:0 0 auto" onclick="cambiarMesResumen(1)">▶</button>
+    </div>
+    <div id="mes-resumen-cuerpo"></div>
+    <button type="button" class="btn full" style="margin-top:12px" onclick="exportarPDFMensual()">📄 Descargar PDF del mes</button>
+  </div>
+</div>
+
 <script>
 /* ======================================================================
    MYRIEDESIGN - CONTROL DE VENTAS
@@ -867,6 +917,19 @@ const firebaseConfig = {
 
 let db, auth;
 let firebaseReady = false;
+let unsubTasaBcv = null;
+let unsubCotizaciones = null;
+let unsubVentas = null;
+let unsubNegocio = null;
+let fotosCachePorVenta = {};
+
+function limpiarListenersFirestore(){
+  if(unsubTasaBcv){ unsubTasaBcv(); unsubTasaBcv = null; }
+  if(unsubCotizaciones){ unsubCotizaciones(); unsubCotizaciones = null; }
+  if(unsubVentas){ unsubVentas(); unsubVentas = null; }
+  if(unsubNegocio){ unsubNegocio(); unsubNegocio = null; }
+  fotosCachePorVenta = {};
+}
 
 function initFirebase(){
   if(firebaseConfig.apiKey.indexOf("PEGA_AQUI") !== -1){
@@ -884,6 +947,7 @@ function initFirebase(){
   firebaseReady = true;
 
   auth.onAuthStateChanged(function(user){
+    limpiarListenersFirestore();
     if(user){
       currentUser = user;
       document.getElementById('login-screen').classList.add('hidden');
@@ -892,6 +956,7 @@ function initFirebase(){
       cargarCotizacionesPendientes();
       cargarVentas();
       cargarTasaBcvDia();
+      cargarConfigNegocio();
     } else {
       currentUser = null;
       document.getElementById('app-screen').classList.add('hidden');
@@ -953,7 +1018,8 @@ function cargarTasaBcvDia(){
       if(document.visibilityState === 'visible') cargarTasaBcvAutomatica(false);
     });
   }
-  db.collection('config').doc('tasaBcv').onSnapshot(function(doc){
+  if(unsubTasaBcv){ unsubTasaBcv(); unsubTasaBcv = null; }
+  unsubTasaBcv = db.collection('config').doc('tasaBcv').onSnapshot(function(doc){
     const data = doc.data() || {};
     data.actualizadoEnMs = (data.actualizadoEn && data.actualizadoEn.toMillis) ? data.actualizadoEn.toMillis() : Date.now();
     tasaBcvDoc = data;
@@ -1050,11 +1116,11 @@ function cargarTasaBcvAutomatica(forzado){
           previsualizarAbonoBs();
         }
       }
-      if(forzado) alert('Tasa BCV actualizada: '+tasa.toFixed(2)+' Bs.');
+      if(forzado) mostrarToast('Tasa BCV actualizada: '+tasa.toFixed(2)+' Bs.');
     })
     .catch(function(err){
       console.error('No se pudo obtener la tasa BCV automática:', err);
-      if(forzado) alert('No se pudo traer la tasa automática ahora mismo. Cargala a mano si hace falta.');
+      if(forzado) mostrarToast('No se pudo traer la tasa automática ahora mismo. Cargala a mano si hace falta.');
     });
 }
 /* origen: 'manual' (escrita arriba a mano) o 'auto' (traída de la API). */
@@ -1109,10 +1175,68 @@ let tipoPiezaActual = { cot: 'personalizado', 'v-item': 'personalizado' };
 let tasaBcvDia = 0;
 let guardarTasaBcvTimeout = null;
 
-/* Datos fijos del negocio para el mensaje de cotización.
-   Cambiá estos valores acá si cambia el método de pago o las empresas de envío. */
+/* Datos del negocio para los mensajes (valores por defecto; se sincronizan con
+   Firestore config/negocio para poder editarlos desde Ventas > Más opciones). */
 const PAGO_INFO = { metodo: 'Pago Movil', banco: 'Banesco', ci: '12664111', telefono: '04143939905' };
-const ENVIOS_EMPRESAS = 'MRW, ZOOM, TEALCA';
+let ENVIOS_EMPRESAS = 'MRW, ZOOM, TEALCA';
+let WHATSAPP_MYRIED = '584143939905';
+let CATALOGO_URL = 'https://drive.google.com/file/d/1BrFP1DWBJ5XVphT1dmZ1eZOaP6jSRXRA/view?usp=drivesdk';
+
+function rellenarFormNegocio(){
+  const set = function(id, v){ const el = document.getElementById(id); if(el) el.value = v || ''; };
+  set('neg-metodo', PAGO_INFO.metodo);
+  set('neg-banco', PAGO_INFO.banco);
+  set('neg-ci', PAGO_INFO.ci);
+  set('neg-telefono', PAGO_INFO.telefono);
+  set('neg-envios', ENVIOS_EMPRESAS);
+  set('neg-whatsapp', WHATSAPP_MYRIED);
+  set('neg-catalogo', CATALOGO_URL);
+}
+function cargarConfigNegocio(){
+  if(!db) return;
+  if(unsubNegocio){ unsubNegocio(); unsubNegocio = null; }
+  unsubNegocio = db.collection('config').doc('negocio').onSnapshot(function(doc){
+    if(!doc.exists) return;
+    const d = doc.data() || {};
+    if(d.metodo) PAGO_INFO.metodo = d.metodo;
+    if(d.banco) PAGO_INFO.banco = d.banco;
+    if(d.ci) PAGO_INFO.ci = d.ci;
+    if(d.telefono) PAGO_INFO.telefono = d.telefono;
+    if(d.envios) ENVIOS_EMPRESAS = d.envios;
+    if(d.whatsapp) WHATSAPP_MYRIED = d.whatsapp;
+    if(d.catalogoUrl) CATALOGO_URL = d.catalogoUrl;
+    rellenarFormNegocio();
+  }, function(err){
+    console.error('No se pudo leer config/negocio:', err);
+  });
+}
+function guardarConfigNegocio(){
+  if(!db || !currentUser){ mostrarToast('Iniciá sesión primero.', 'error'); return; }
+  const val = function(id){ return (document.getElementById(id).value || '').trim(); };
+  const datos = {
+    metodo: val('neg-metodo') || 'Pago Movil',
+    banco: val('neg-banco') || 'Banesco',
+    ci: val('neg-ci') || '12664111',
+    telefono: val('neg-telefono') || '04143939905',
+    envios: val('neg-envios') || 'MRW, ZOOM, TEALCA',
+    whatsapp: val('neg-whatsapp').replace(/\D/g,'') || '584143939905',
+    catalogoUrl: val('neg-catalogo') || CATALOGO_URL,
+    actualizadoPor: currentUser.email,
+    actualizadoEn: firebase.firestore.FieldValue.serverTimestamp()
+  };
+  confirmarEscritura(db.collection('config').doc('negocio').set(datos, { merge: true })).then(function(r){
+    PAGO_INFO.metodo = datos.metodo;
+    PAGO_INFO.banco = datos.banco;
+    PAGO_INFO.ci = datos.ci;
+    PAGO_INFO.telefono = datos.telefono;
+    ENVIOS_EMPRESAS = datos.envios;
+    WHATSAPP_MYRIED = datos.whatsapp;
+    CATALOGO_URL = datos.catalogoUrl;
+    mostrarToast('Datos del negocio guardados ✓'+(r.aviso || ''));
+  }).catch(function(err){
+    mostrarToast('Error guardando datos del negocio: '+(err.message || err), 'error');
+  });
+}
 
 /* Tipografías de vista previa para el grabado del nombre.
    Estas son las 11 fuentes REALES del negocio (exactas, no aproximaciones),
@@ -1150,7 +1274,7 @@ function initFontGridClicks(gridId, key, requiredInputId){
     if(requiredInputId){
       const campo = document.getElementById(requiredInputId);
       if(campo && !campo.value.trim()){
-        alert('Completá el campo de texto primero para poder elegir la tipografía.');
+        mostrarToast('Completá el campo de texto primero para poder elegir la tipografía.');
         return;
       }
     }
@@ -1362,7 +1486,7 @@ function agregarItemCotizacion(){
   };
   if(tipo === 'personalizado'){
     item.nombre = document.getElementById('cot-nombre').value.trim();
-    if(!item.nombre){ alert('El nombre a grabar es obligatorio.'); return; }
+    if(!item.nombre){ mostrarToast('El nombre a grabar es obligatorio.'); return; }
     item.nombreAdicional = document.getElementById('cot-nombre-adic').value.trim();
     item.dijes = document.getElementById('cot-dijes').value.trim();
     item.tipografiaNombre = fuentesSel.cotNombre || '';
@@ -1419,7 +1543,7 @@ function cancelarEdicionPiezaCot(){
 }
 function avisarSiEditandoPiezaCot(){
   if(cotPiezaEditando === null) return false;
-  alert('Estás editando una pieza: tocá "Guardar cambios de la pieza" o "Cancelar" primero.');
+  mostrarToast('Estás editando una pieza: tocá "Guardar cambios de la pieza" o "Cancelar" primero.');
   return true;
 }
 /* Resumen de arriba y líneas de cada sección cerrada del Cotizador. */
@@ -1538,7 +1662,7 @@ function actualizarMontosCotizacion(){
 
 function generarMensajeCotizacion(){
   if(avisarSiEditandoPiezaCot()) return;
-  if(cotizacionItems.length === 0){ alert('Agregá al menos una pieza.'); return; }
+  if(cotizacionItems.length === 0){ mostrarToast('Agregá al menos una pieza.'); return; }
   let msg = '';
   cotizacionItems.forEach(function(it){
     msg += tipoPiezaTexto(it.tipo)+'\n\n';
@@ -1596,7 +1720,7 @@ function generarMensajeCotizacion(){
 function copiarMensajeCotizacion(){ copiarTexto(document.getElementById('cot-mensaje')); }
 function enviarWhatsAppCotizacion(){
   const msg = document.getElementById('cot-mensaje').value;
-  if(!msg){ alert('Generá el mensaje primero.'); return; }
+  if(!msg){ mostrarToast('Generá el mensaje primero.'); return; }
   // Igual que en Hoy: con el celular (o un número dentro de la referencia) abre directo el chat del cliente.
   const numero = numeroWhatsApp(celularCot({ celular: document.getElementById('cot-celular').value, referencia: document.getElementById('cot-referencia').value }));
   window.open(linkWhatsApp(numero, msg.normalize('NFC')), '_blank');
@@ -1656,7 +1780,7 @@ let guardandoCotizacion = false;
 function guardarCotizacion(){
   if(guardandoCotizacion) return;
   if(avisarSiEditandoPiezaCot()) return;
-  if(cotizacionItems.length === 0){ alert('Agregá al menos una pieza antes de guardar.'); return; }
+  if(cotizacionItems.length === 0){ mostrarToast('Agregá al menos una pieza antes de guardar.'); return; }
   const referencia = document.getElementById('cot-referencia').value.trim();
   const total = cotizacionItems.reduce(function(s,it){ return s + it.precio*it.cantidad; }, 0);
   const tasa = parseFloat(document.getElementById('cot-tasa').value) || 0;
@@ -1698,7 +1822,7 @@ function guardarCotizacion(){
     if(enVentana){
       // Editar cotización (ventana): se cierra al guardar.
       cancelarEdicionCotizacion();
-      alert('Cotización actualizada.'+r.aviso);
+      mostrarToast('Cotización actualizada.'+r.aviso);
       return;
     }
     // En Cotizar la cotización queda en pantalla para generar el mensaje. Desde ahora
@@ -1707,16 +1831,16 @@ function guardarCotizacion(){
     btn.textContent = '✓ Guardar cambios';
     document.getElementById('cot-titulo').textContent = 'Cotización guardada ✓';
     document.getElementById('cot-btn-nueva').classList.remove('hidden');
-    alert((editandoId ? 'Cambios guardados.' : 'Cotización guardada. Ya podés generar el mensaje.')+r.aviso);
+    mostrarToast((editandoId ? 'Cambios guardados.' : 'Cotización guardada. Ya podés generar el mensaje.')+r.aviso);
   }).catch(function(err){
     guardandoCotizacion = false;
     bloquearBotonGuardando(btn, false, textoBtn);
     if(err && err.code === 'not-found'){
       cancelarEdicionCotizacion();
-      alert('Esta cotización ya no existe (se eliminó o se convirtió en venta). No se guardaron los cambios.');
+      mostrarToast('Esta cotización ya no existe (se eliminó o se convirtió en venta). No se guardaron los cambios.');
       return;
     }
-    alert('Error guardando la cotización: '+err.message);
+    mostrarToast('Error guardando la cotización: '+err.message);
   });
 }
 /* Abre una cotización ya guardada en la ventana "Editar cotización" (desde Ventas u Hoy).
@@ -1776,8 +1900,8 @@ function eliminarCotizacion(){
   // tocar Guardar intentaba actualizar una cotización ya borrada ("No document to update").
   cancelarEdicionCotizacion();
   confirmarEscritura(db.collection('cotizaciones').doc(id).delete()).then(function(r){
-    alert('Cotización eliminada.'+r.aviso);
-  }).catch(function(err){ alert('Error eliminando la cotización: '+err.message); });
+    mostrarToast('Cotización eliminada.'+r.aviso);
+  }).catch(function(err){ mostrarToast('Error eliminando la cotización: '+err.message); });
 }
 function cancelarEdicionCotizacion(){
   cotizacionEditandoId = null;
@@ -1807,7 +1931,8 @@ function cancelarEdicionCotizacion(){
 
 let cotizacionesCache = [];
 function cargarCotizacionesPendientes(){
-  db.collection('cotizaciones').where('status','==','Cotizado').onSnapshot(function(snap){
+  if(unsubCotizaciones){ unsubCotizaciones(); unsubCotizaciones = null; }
+  unsubCotizaciones = db.collection('cotizaciones').where('status','==','Cotizado').onSnapshot(function(snap){
     cotizacionesCache = [];
     snap.forEach(function(doc){ cotizacionesCache.push(Object.assign({id:doc.id}, doc.data())); });
     cotizacionesCache.sort(function(a,b){
@@ -1887,6 +2012,213 @@ function descargarRespaldoCotizacionesCSV(lista){
   a.href = url; a.download = 'respaldo_cotizaciones_myriedesign_'+hoyISO()+'.csv';
   document.body.appendChild(a); a.click(); document.body.removeChild(a);
   URL.revokeObjectURL(url);
+}
+
+/* -------------------- RESPALDO COMPLETO (EXPORTAR / IMPORTAR JSON) --------------------
+   Exporta ventas (con abonos y fotos), cotizaciones (todas, incluidas convertidas) y config
+   preservando IDs y Timestamps de Firestore para poder restaurar sin duplicar registros. */
+let respaldoEnProceso = false;
+function serializarDocFirestore(val){
+  if(val === null || val === undefined) return val;
+  if(typeof val.toMillis === 'function') return { __ts__: val.toMillis() };
+  if(Array.isArray(val)) return val.map(serializarDocFirestore);
+  if(typeof val === 'object'){
+    const out = {};
+    Object.keys(val).forEach(function(k){ out[k] = serializarDocFirestore(val[k]); });
+    return out;
+  }
+  return val;
+}
+function deserializarDocFirestore(val){
+  if(val === null || val === undefined) return val;
+  if(Array.isArray(val)) return val.map(deserializarDocFirestore);
+  if(typeof val === 'object'){
+    if(typeof val.__ts__ === 'number' && Object.keys(val).length === 1){
+      return firebase.firestore.Timestamp.fromMillis(val.__ts__);
+    }
+    if(typeof val.seconds === 'number' && typeof val.nanoseconds === 'number' && Object.keys(val).length === 2){
+      return new firebase.firestore.Timestamp(val.seconds, val.nanoseconds);
+    }
+    const out = {};
+    Object.keys(val).forEach(function(k){ out[k] = deserializarDocFirestore(val[k]); });
+    return out;
+  }
+  return val;
+}
+function setEstadoRespaldo(texto, ocupado){
+  respaldoEnProceso = !!ocupado;
+  const est = document.getElementById('respaldo-estado');
+  if(est) est.textContent = texto || '';
+  const bExp = document.getElementById('respaldo-exportar-btn');
+  const bImp = document.getElementById('respaldo-importar-btn');
+  if(bExp) bExp.disabled = !!ocupado;
+  if(bImp) bImp.disabled = !!ocupado;
+}
+function exportarRespaldoJSON(){
+  if(respaldoEnProceso) return;
+  if(!db || !currentUser){ mostrarToast('Iniciá sesión primero.'); return; }
+  setEstadoRespaldo('⏳ Preparando respaldo completo...', true);
+  Promise.all([
+    db.collection('ventas').get(),
+    db.collection('cotizaciones').get(),
+    db.collection('config').get()
+  ]).then(function(snaps){
+    function leerColeccion(snap){
+      const lista = [];
+      snap.forEach(function(doc){
+        lista.push(Object.assign({ id: doc.id }, serializarDocFirestore(doc.data())));
+      });
+      return lista;
+    }
+    const ventas = leerColeccion(snaps[0]);
+    const cotizaciones = leerColeccion(snaps[1]);
+    const config = leerColeccion(snaps[2]);
+    // Si alguna venta ya tiene las fotos en subcolección, las incluimos en el respaldo JSON.
+    const conExternas = ventas.filter(function(v){ return v.fotosExternas && !contarFotosObj(v.fotos); });
+    return Promise.all(conExternas.map(function(v){
+      return cargarFotosVentaRemoto(v.id).then(function(f){
+        if(contarFotosObj(f) > 0) v.fotos = f;
+      });
+    })).then(function(){
+      const respaldo = {
+        app: 'Myriedesign - Control de Ventas',
+        formato: 1,
+        versionApp: 'v1.1',
+        exportadoEn: new Date().toISOString(),
+        exportadoPor: currentUser.email || '',
+        ventas: ventas,
+        cotizaciones: cotizaciones,
+        config: config
+      };
+      const json = JSON.stringify(respaldo);
+      const blob = new Blob([json], { type: 'application/json;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'respaldo_completo_myriedesign_'+hoyLocalISO()+'.json';
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      const resumen = ventas.length+' ventas, '+cotizaciones.length+' cotizaciones y '+config.length+' config';
+      setEstadoRespaldo('✓ Último respaldo exportado: '+resumen+'.', false);
+      mostrarToast('Respaldo completo descargado ✓\n\nIncluye: '+resumen+' (con abonos y fotos).');
+    });
+  }).catch(function(err){
+    setEstadoRespaldo('', false);
+    mostrarToast('Error exportando respaldo: '+(err.message || err));
+  });
+}
+function importarRespaldoJSON(inputEl){
+  const file = inputEl && inputEl.files && inputEl.files[0];
+  if(!file) return;
+  const limpiarInput = function(){ if(inputEl) inputEl.value = ''; };
+  if(respaldoEnProceso){ limpiarInput(); return; }
+  if(!db || !currentUser){ mostrarToast('Iniciá sesión primero.'); limpiarInput(); return; }
+  if(!navigator.onLine && !confirm('Estás sin conexión a internet. Se recomienda importar con conexión para evitar problemas de sincronización. ¿Continuar igual?')){
+    limpiarInput(); return;
+  }
+  const reader = new FileReader();
+  reader.onerror = function(){ limpiarInput(); mostrarToast('No se pudo leer el archivo seleccionado.'); };
+  reader.onload = function(){
+    let respaldo;
+    try{
+      respaldo = JSON.parse(reader.result);
+    }catch(e){
+      limpiarInput();
+      mostrarToast('El archivo no es un JSON válido.');
+      return;
+    }
+    const ventas = Array.isArray(respaldo && respaldo.ventas) ? respaldo.ventas : null;
+    const cotizaciones = Array.isArray(respaldo && respaldo.cotizaciones) ? respaldo.cotizaciones : null;
+    const config = Array.isArray(respaldo && respaldo.config) ? respaldo.config : [];
+    if(!ventas && !cotizaciones){
+      limpiarInput();
+      mostrarToast('Este archivo no parece un respaldo de Myriedesign (no contiene ventas ni cotizaciones).');
+      return;
+    }
+    const nV = ventas ? ventas.length : 0;
+    const nC = cotizaciones ? cotizaciones.length : 0;
+    const nCfg = config.length;
+    if(nV + nC + nCfg === 0){
+      limpiarInput();
+      mostrarToast('El archivo de respaldo está vacío.');
+      return;
+    }
+    const fechaExp = respaldo.exportadoEn ? fmtFecha(String(respaldo.exportadoEn).slice(0,10)) : 'fecha desconocida';
+    const msgConfirm = 'Este respaldo ('+fechaExp+') contiene:\n' +
+      '• '+nV+' ventas\n' +
+      '• '+nC+' cotizaciones\n' +
+      '• '+nCfg+' configuraciones\n\n' +
+      'Se restaurarán usando sus mismos IDs (si un registro ya existe se actualiza con el respaldo; los demás registros actuales NO se borran).\n\n' +
+      '¿Querés importar estos datos a Firebase?';
+    if(!confirm(msgConfirm)){ limpiarInput(); return; }
+
+    // Armar lista de operaciones y dividir en lotes seguros (máx 100 docs o ~2.5 MB por batch,
+    // para respetar el límite de 10 MB por batch de Firestore cuando hay ventas con fotos).
+    const ops = [];
+    (ventas || []).forEach(function(d){ ops.push({ col:'ventas', doc:d }); });
+    (cotizaciones || []).forEach(function(d){ ops.push({ col:'cotizaciones', doc:d }); });
+    config.forEach(function(d){ ops.push({ col:'config', doc:d }); });
+
+    const lotes = [];
+    let loteActual = [];
+    let bytesLote = 0;
+    const MAX_DOCS = 100;
+    const MAX_BYTES = 2500000;
+    ops.forEach(function(op){
+      const tam = JSON.stringify(op.doc).length;
+      if(loteActual.length > 0 && (loteActual.length >= MAX_DOCS || bytesLote + tam > MAX_BYTES)){
+        lotes.push(loteActual);
+        loteActual = [];
+        bytesLote = 0;
+      }
+      loteActual.push(op);
+      bytesLote += tam;
+    });
+    if(loteActual.length > 0) lotes.push(loteActual);
+
+    setEstadoRespaldo('⏳ Importando 0/'+lotes.length+' lotes...', true);
+    let cadena = Promise.resolve();
+    lotes.forEach(function(lote, idx){
+      cadena = cadena.then(function(){
+        setEstadoRespaldo('⏳ Importando lote '+(idx+1)+' de '+lotes.length+'...', true);
+        const batch = db.batch();
+        lote.forEach(function(op){
+          const copia = Object.assign({}, op.doc);
+          const id = copia.id ? String(copia.id) : '';
+          delete copia.id;
+          const ref = id ? db.collection(op.col).doc(id) : db.collection(op.col).doc();
+          if(op.col === 'ventas' && contarFotosObj(copia.fotos) > 0){
+            const fotosObj = {
+              productoFinal: Array.isArray(copia.fotos.productoFinal) ? copia.fotos.productoFinal : [],
+              guiaEnvio: Array.isArray(copia.fotos.guiaEnvio) ? copia.fotos.guiaEnvio : []
+            };
+            delete copia.fotos;
+            copia.fotosExternas = true;
+            copia.fotosCount = contarFotosObj(fotosObj);
+            copia.fotosProductoCount = fotosObj.productoFinal.length;
+            batch.set(ref, deserializarDocFirestore(copia));
+            batch.set(ref.collection('fotos').doc('galeria'), fotosObj);
+          } else {
+            batch.set(ref, deserializarDocFirestore(copia));
+          }
+        });
+        return batch.commit();
+      });
+    });
+
+    cadena.then(function(){
+      borrarCotsCache = null;
+      limpiarInput();
+      const resumen = nV+' ventas, '+nC+' cotizaciones y '+nCfg+' config';
+      setEstadoRespaldo('✓ Respaldo importado: '+resumen+'.', false);
+      mostrarToast('¡Importación completada! ✓\n\nSe restauraron: '+resumen+'.');
+    }).catch(function(err){
+      limpiarInput();
+      setEstadoRespaldo('', false);
+      mostrarToast('Error importando respaldo: '+(err.message || err));
+    });
+  };
+  reader.readAsText(file);
 }
 
 /* Borrar registros viejos por período (en "Más opciones" de Ventas).
@@ -1972,13 +2304,13 @@ function actualizarConteoBorrar(){
 function borrarPorPeriodo(){
   const desde = document.getElementById('ventas-borrar-desde').value;
   const hasta = document.getElementById('ventas-borrar-hasta').value;
-  if(!hasta){ alert('Seleccioná al menos la fecha "hasta" (o tocá 3 meses / 6 meses / 1 año).'); return; }
-  if(desde && desde > hasta){ alert('La fecha "desde" no puede ser mayor que "hasta".'); return; }
+  if(!hasta){ mostrarToast('Seleccioná al menos la fecha "hasta" (o tocá 3 meses / 6 meses / 1 año).'); return; }
+  if(desde && desde > hasta){ mostrarToast('La fecha "desde" no puede ser mayor que "hasta".'); return; }
   const tipo = tipoBorrar;
   const nombre = BORRAR_TEXTOS[tipo].nombre;
   const periodo = desde ? ('del '+fmtFecha(desde)+' al '+fmtFecha(hasta)) : ('hasta el '+fmtFecha(hasta));
   registrosABorrar(desde, hasta).then(function(lista){
-    if(lista.length === 0){ alert('No hay '+nombre+' '+periodo+'.'); return; }
+    if(lista.length === 0){ mostrarToast('No hay '+nombre+' '+periodo+'.'); return; }
     const cantidad = lista.length;
     let aviso = '';
     if(tipo === 'vendido'){
@@ -1993,26 +2325,32 @@ function borrarPorPeriodo(){
     const coleccion = (tipo === 'cotizaciones') ? 'cotizaciones' : 'ventas';
     if(tipo === 'cotizaciones') descargarRespaldoCotizacionesCSV(lista);
     else descargarRespaldoVentasCSV(lista);
-    // Firestore acepta máximo 500 operaciones por batch: se borra por tandas.
+    // Firestore acepta máximo 500 operaciones por batch: se borra por tandas (250 si incluye subcolección de fotos).
+    const paso = (coleccion === 'ventas') ? 250 : 500;
     const tandas = [];
-    for(let i = 0; i < lista.length; i += 500){
+    for(let i = 0; i < lista.length; i += paso){
       const batch = db.batch();
-      lista.slice(i, i+500).forEach(function(r){ batch.delete(db.collection(coleccion).doc(r.id)); });
+      lista.slice(i, i+paso).forEach(function(r){
+        const ref = db.collection(coleccion).doc(r.id);
+        batch.delete(ref);
+        if(coleccion === 'ventas') batch.delete(ref.collection('fotos').doc('galeria'));
+      });
       tandas.push(batch.commit());
     }
     return confirmarEscritura(Promise.all(tandas)).then(function(){
       borrarCotsCache = null;
-      alert('Listo. Se descargó un CSV de respaldo (revisá tus descargas) y se borraron '+cantidad+' '+nombre+'.');
+      mostrarToast('Listo. Se descargó un CSV de respaldo (revisá tus descargas) y se borraron '+cantidad+' '+nombre+'.');
       actualizarConteoBorrar();
     });
   }).catch(function(err){
-    alert('Error borrando: '+err.message);
+    mostrarToast('Error borrando: '+err.message);
   });
 }
 
 /* -------------------- 7) VENTAS: LISTA -------------------- */
 function cargarVentas(){
-  db.collection('ventas').onSnapshot(function(snap){
+  if(unsubVentas){ unsubVentas(); unsubVentas = null; }
+  unsubVentas = db.collection('ventas').onSnapshot(function(snap){
     todasLasVentas = [];
     snap.forEach(function(doc){
       const v = Object.assign({id:doc.id}, doc.data());
@@ -2021,6 +2359,10 @@ function cargarVentas(){
     todasLasVentas.sort(function(a,b){ return (b.fechaVenta||'').localeCompare(a.fechaVenta||''); });
     hoyVentasListas = true;
     renderVentasLista();
+  }, function(err){
+    console.error('No se pudieron cargar las ventas:', err);
+    const el = document.getElementById('ventas-list');
+    if(el) el.innerHTML = '<div class="empty-state">Error cargando ventas: '+escapeHtml(err.message||String(err))+'</div>';
   });
 }
 function statusClase(status){ return status === 'Fabricacion' ? 'Fabricacion' : status; }
@@ -2244,8 +2586,9 @@ function registroDeCot(c){
     fecha:c.fecha || '', items:c.items, celular:celularCot(c), saldo:0, status:'Cotizado' };
 }
 function registroDeVenta(v){
+  const nFotos = v.fotosExternas ? Number(v.fotosCount || 0) : contarFotosObj(v.fotos);
   return { tipo:'venta', id:v.id, nombre:v.nombre || '(sin nombre)', total:v.total,
-    fecha:v.fechaVenta || '', fechaEntrega:v.fechaEntrega || '', items:v.items, celular:v.celular, saldo:calcularSaldo(v), status:v.status };
+    fecha:v.fechaVenta || '', fechaEntrega:v.fechaEntrega || '', items:v.items, celular:v.celular, saldo:calcularSaldo(v), status:v.status, nFotos: nFotos };
 }
 /* Tarjeta corta de cliente (usada en Ventas y en Hoy). pillsExtra va antes de WA
    (ej. "Atrasado 2 días" en los seguimientos). accion: JS al tocarla (por defecto, la ficha de Hoy).
@@ -2261,6 +2604,7 @@ function tarjetaCliente(r, pillsExtra, accion, derecha){
     else if(r.status === 'Listo') pills += '<span class="pill listo">Listo</span>';
     else pills += '<span class="pill vendido">Vendido</span>';
     if(r.saldo > 0.004) pills += '<span class="pill debe">Debe $'+r.saldo.toFixed(2)+'</span>';
+    if(r.nFotos > 0) pills += '<span class="pill info">📷 '+r.nFotos+'</span>';
   }
   pills += (pillsExtra || '') + pillWhatsApp(numeroWhatsApp(r.celular), r.tipo === 'venta' ? r.id : '');
   return '<div class="cli-card" onclick="'+(accion || 'abrirFichaHoy(\''+r.tipo+'\',\''+r.id+'\')')+'">'+
@@ -2271,11 +2615,14 @@ function tarjetaCliente(r, pillsExtra, accion, derecha){
 }
 
 /* -------------------- 8) VENTAS: FORMULARIO / MODAL -------------------- */
-function hoyISO(){ return new Date().toISOString().slice(0,10); }
+function hoyISO(){ return hoyLocalISO(); }
 function sumarDias(fechaISO, dias){
-  const d = new Date(fechaISO+'T00:00:00');
+  const d = new Date(fechaISO+'T12:00:00');
   d.setDate(d.getDate()+dias);
-  return d.toISOString().slice(0,10);
+  const y = d.getFullYear();
+  const m = String(d.getMonth()+1).padStart(2,'0');
+  const day = String(d.getDate()).padStart(2,'0');
+  return y+'-'+m+'-'+day;
 }
 function fmtFecha(iso){
   if(!iso) return '-';
@@ -2306,7 +2653,21 @@ function abrirFormVenta(id, cotizacionPrellenada){
     document.getElementById('v-total-bs').value = (v.totalBs !== undefined && v.totalBs !== null) ? v.totalBs : '';
     ventaItems = JSON.parse(JSON.stringify(v.items || []));
     ventaAbonos = JSON.parse(JSON.stringify(v.abonos || []));
-    ventaFotos = JSON.parse(JSON.stringify(v.fotos || { productoFinal: [], guiaEnvio: [] }));
+    if(v.fotosExternas){
+      if(fotosCachePorVenta[id]){
+        ventaFotos = JSON.parse(JSON.stringify(fotosCachePorVenta[id]));
+      } else {
+        ventaFotos = { productoFinal: [], guiaEnvio: [] };
+        cargarFotosVentaRemoto(id).then(function(f){
+          if(ventaActualId === id){
+            ventaFotos = JSON.parse(JSON.stringify(f));
+            renderFotosVenta();
+          }
+        });
+      }
+    } else {
+      ventaFotos = JSON.parse(JSON.stringify(v.fotos || { productoFinal: [], guiaEnvio: [] }));
+    }
     cotizacionOrigenId = null;
   } else {
     document.getElementById('modal-venta-titulo').textContent = 'Nueva venta';
@@ -2503,21 +2864,25 @@ function archivosFotosListo(d){
 function compartirListo(fuente){
   const d = datosAvisoListo(fuente);
   if(!d) return;
-  archivosFotosListo(d).then(function(files){
-    if(!files.length){ alert('Esta venta no tiene fotos de producto terminado.'); return; }
+  const v = (fuente !== 'modal') ? todasLasVentas.find(function(x){ return x.id === fuente; }) : null;
+  const obtenerFotos = (v && v.fotosExternas && (!d.fotos || !d.fotos.length))
+    ? cargarFotosVentaRemoto(v.id).then(function(f){ d.fotos = f.productoFinal || []; return d; })
+    : Promise.resolve(d);
+  obtenerFotos.then(function(datos){ return archivosFotosListo(datos); }).then(function(files){
+    if(!files.length){ mostrarToast('Esta venta no tiene fotos de producto terminado.'); return; }
     if(!navigator.canShare || !navigator.canShare({ files: files })){
-      alert('Este navegador no permite compartir fotos. Usá "Avisar que está listo" y adjuntá la foto en el chat.');
+      mostrarToast('Este navegador no permite compartir fotos. Usá "Avisar que está listo" y adjuntá la foto en el chat.');
       return;
     }
     return navigator.share({ files: files, text: mensajePedidoListo(d).normalize('NFC') });
   }).catch(function(err){
     if(err && err.name === 'AbortError') return;   // cerraron el menú de compartir
-    alert('No se pudo compartir: '+err.message);
+    mostrarToast('No se pudo compartir: '+err.message);
   });
 }
 function copiarNumeroVenta(boton){
   const numero = numeroWhatsApp(document.getElementById('v-celular').value);
-  if(!numero){ alert('Esta venta no tiene un celular válido.'); return; }
+  if(!numero){ mostrarToast('Esta venta no tiene un celular válido.'); return; }
   copiarNumeroHoy(numero, boton);
   setTimeout(function(){ boton.textContent = '📋 Copiar número del cliente'; }, 2000);
 }
@@ -2573,7 +2938,7 @@ function agregarItemVenta(){
   };
   if(tipo === 'personalizado'){
     item.nombre = document.getElementById('v-item-nombre').value.trim();
-    if(!item.nombre){ alert('El nombre a grabar es obligatorio.'); return; }
+    if(!item.nombre){ mostrarToast('El nombre a grabar es obligatorio.'); return; }
     item.nombreAdicional = document.getElementById('v-item-nombre-adic').value.trim();
     item.dijes = document.getElementById('v-item-dijes').value.trim();
     item.tipografiaNombre = fuentesSel.vNombre || '';
@@ -2673,12 +3038,12 @@ function agregarAbono(){
   const fecha = document.getElementById('ab-fecha').value || hoyISO();
   const tasa = parseFloat(document.getElementById('ab-tasa').value) || 0;
   const monto = parseFloat(document.getElementById('ab-monto').value);
-  if(isNaN(monto) || monto <= 0){ alert('Ingresá un monto válido.'); return; }
+  if(isNaN(monto) || monto <= 0){ mostrarToast('Ingresá un monto válido.'); return; }
   const totalVenta = totalPiezasVenta();
   const abonadoPrevio = ventaAbonos.reduce(function(s,a){ return s + Number(a.monto); }, 0);
   const saldoDisponible = totalVenta - abonadoPrevio;
   if(monto > saldoDisponible + 0.004){
-    alert('Ese monto supera el saldo pendiente de la venta. Máximo a abonar: $'+saldoDisponible.toFixed(2));
+    mostrarToast('Ese monto supera el saldo pendiente de la venta. Máximo a abonar: $'+saldoDisponible.toFixed(2));
     return;
   }
   const montoBs = tasa*monto;
@@ -2725,10 +3090,103 @@ function recalcularSaldoModal(){
   actualizarResumenesVenta();
 }
 
-/* -------------------- 9) FOTOS (se suben desde el celular, se comprimen en el navegador
-   y se guardan directo en Firestore como imagen chica — nada de Firebase Storage, nada
-   de tarjeta, y las ve el otro celular también. Se sigue aceptando el formato viejo
-   (un link de texto) por si había ventas guardadas con ese método antes. -------------------- */
+/* -------------------- 9) FOTOS (subcolección ventas/{id}/fotos/galeria)
+   Se comprimen en el navegador y se guardan en una subcolección aparte para que el listado
+   de ventas no descargue todas las imágenes al abrir la app. Retrocompatible con ventas
+   viejas que todavía tienen "fotos" dentro del documento principal. -------------------- */
+function contarFotosObj(f){
+  return ((f && f.productoFinal) ? f.productoFinal.length : 0) + ((f && f.guiaEnvio) ? f.guiaEnvio.length : 0);
+}
+function cargarFotosVentaRemoto(ventaId){
+  if(fotosCachePorVenta[ventaId]) return Promise.resolve(fotosCachePorVenta[ventaId]);
+  if(!db) return Promise.resolve({ productoFinal: [], guiaEnvio: [] });
+  return db.collection('ventas').doc(ventaId).collection('fotos').doc('galeria').get().then(function(doc){
+    const d = doc.exists ? (doc.data() || {}) : {};
+    const res = {
+      productoFinal: Array.isArray(d.productoFinal) ? d.productoFinal : [],
+      guiaEnvio: Array.isArray(d.guiaEnvio) ? d.guiaEnvio : []
+    };
+    fotosCachePorVenta[ventaId] = res;
+    return res;
+  }).catch(function(err){
+    console.error('No se pudieron cargar fotos de venta '+ventaId+':', err);
+    return { productoFinal: [], guiaEnvio: [] };
+  });
+}
+function ventasConFotosIncrustadas(){
+  return todasLasVentas.filter(function(v){ return contarFotosObj(v.fotos) > 0; });
+}
+function actualizarConteoFotosViejas(){
+  const info = document.getElementById('fotos-migrar-info');
+  const btn = document.getElementById('fotos-migrar-btn');
+  if(!info || !btn) return;
+  const lista = ventasConFotosIncrustadas();
+  const pendientes = lista.length;
+  if(pendientes === 0){
+    info.textContent = '✓ Todas las ventas con fotos ya están optimizadas.';
+    btn.disabled = true;
+    btn.textContent = '✓ Fotos optimizadas';
+  } else {
+    const nombres = lista.slice(0, 6).map(function(v){ return v.nombre || '(sin nombre)'; }).join(', ');
+    info.textContent = 'Hay '+pendientes+' venta'+(pendientes===1?'':'s')+' con fotos sin optimizar (ej: '+nombres+(pendientes > 6 ? '...' : '')+').';
+    btn.disabled = false;
+    btn.textContent = '⚡ Optimizar '+pendientes+' venta'+(pendientes===1?'':'s');
+  }
+}
+let migrandoFotos = false;
+function migrarFotosViejas(){
+  if(migrandoFotos) return;
+  const lista = ventasConFotosIncrustadas();
+  if(lista.length === 0){ mostrarToast('No hay fotos viejas pendientes por optimizar.'); return; }
+  if(!confirm('Se moverán las fotos de '+lista.length+' ventas a su subcolección para acelerar la app.\n\nRecomendación: si aún no descargaste un Respaldo JSON hoy, hazlo primero.\n\n¿Continuar con la optimización?')) return;
+  migrandoFotos = true;
+  const btn = document.getElementById('fotos-migrar-btn');
+  const info = document.getElementById('fotos-migrar-info');
+  if(btn) btn.disabled = true;
+  let migradas = 0;
+  let cadena = Promise.resolve();
+  lista.forEach(function(v, idx){
+    cadena = cadena.then(function(){
+      if(info) info.textContent = '⏳ Optimizando '+(idx+1)+' de '+lista.length+'...';
+      const fotosObj = {
+        productoFinal: Array.isArray(v.fotos && v.fotos.productoFinal) ? v.fotos.productoFinal : [],
+        guiaEnvio: Array.isArray(v.fotos && v.fotos.guiaEnvio) ? v.fotos.guiaEnvio : []
+      };
+      const nProd = fotosObj.productoFinal.length;
+      const nTotal = nProd + fotosObj.guiaEnvio.length;
+      const ref = db.collection('ventas').doc(v.id);
+      const batch = db.batch();
+      batch.set(ref.collection('fotos').doc('galeria'), {
+        productoFinal: fotosObj.productoFinal,
+        guiaEnvio: fotosObj.guiaEnvio,
+        actualizadoEn: firebase.firestore.FieldValue.serverTimestamp()
+      });
+      batch.update(ref, {
+        fotosExternas: true,
+        fotosCount: nTotal,
+        fotosProductoCount: nProd,
+        fotos: firebase.firestore.FieldValue.delete()
+      });
+      return batch.commit().then(function(){
+        fotosCachePorVenta[v.id] = fotosObj;
+        migradas++;
+      });
+    });
+  });
+  cadena.then(function(){
+    migrandoFotos = false;
+    actualizarConteoFotosViejas();
+    mostrarToast('✓ '+migradas+' ventas optimizadas. La app cargará más ligero.');
+  }).catch(function(err){
+    migrandoFotos = false;
+    actualizarConteoFotosViejas();
+    if(err && err.code === 'permission-denied'){
+      mostrarToast('Firebase bloqueó la subcolección de fotos (reglas de seguridad). Hay que permitir /ventas/{id}/fotos/{doc} en Firestore Rules.', 'error');
+    } else {
+      mostrarToast('Error optimizando fotos ('+migradas+' completadas): '+(err.message || err), 'error');
+    }
+  });
+}
 function comprimirImagen(file, maxDim, calidad){
   return new Promise(function(resolve, reject){
     const reader = new FileReader();
@@ -2754,7 +3212,7 @@ function agregarFotoArchivo(categoria){
   const inputId = categoria === 'productoFinal' ? 'v-foto-producto-file' : 'v-foto-guia-file';
   const inputEl = document.getElementById(inputId);
   const file = inputEl.files && inputEl.files[0];
-  if(!file){ alert('Elegí una foto antes de agregar.'); return; }
+  if(!file){ mostrarToast('Elegí una foto antes de agregar.'); return; }
   comprimirImagen(file, 900, 0.6).then(function(dataUrl){
     // Si la foto tiene mucho detalle y quedó pesada igual, comprimimos un poco más.
     if(dataUrl.length > 700000) return comprimirImagen(file, 650, 0.45);
@@ -2764,19 +3222,50 @@ function agregarFotoArchivo(categoria){
     inputEl.value = '';
     renderFotosVenta();
   }).catch(function(err){
-    alert('No se pudo procesar esa foto ('+err.message+'). Probá con otra.');
+    mostrarToast('No se pudo procesar esa foto ('+err.message+'). Probá con otra.');
   });
 }
 function quitarFotoArchivo(categoria, idx){
   ventaFotos[categoria].splice(idx,1);
   renderFotosVenta();
 }
+function abrirVisorFoto(categoria, idx){
+  const lista = (ventaFotos && ventaFotos[categoria]) || [];
+  const f = lista[idx];
+  if(!f) return;
+  const src = (typeof f === 'string') ? f : f.data;
+  if(!src) return;
+  let visor = document.getElementById('visor-foto');
+  if(!visor){
+    visor = document.createElement('div');
+    visor.id = 'visor-foto';
+    visor.className = 'hidden';
+    visor.innerHTML =
+      '<img id="visor-foto-img" alt="Foto ampliada">' +
+      '<div class="visor-bar">' +
+        '<a id="visor-foto-descargar" class="btn secondary small" download="foto_myriedesign.jpg" style="text-decoration:none">⬇ Descargar</a>' +
+        '<button type="button" class="btn small" onclick="cerrarVisorFoto()">✕ Cerrar</button>' +
+      '</div>';
+    visor.addEventListener('click', function(e){ if(e.target === visor) cerrarVisorFoto(); });
+    document.body.appendChild(visor);
+  }
+  document.getElementById('visor-foto-img').src = src;
+  const dl = document.getElementById('visor-foto-descargar');
+  dl.href = src;
+  dl.download = (categoria === 'guiaEnvio' ? 'guia_' : 'pieza_') + hoyLocalISO() + '.jpg';
+  visor.classList.remove('hidden');
+}
+function cerrarVisorFoto(){
+  const visor = document.getElementById('visor-foto');
+  if(visor) visor.classList.add('hidden');
+}
+document.addEventListener('keydown', function(e){ if(e.key === 'Escape') cerrarVisorFoto(); });
 function renderFotoItem(f, categoria, idx){
   const esLinkViejo = (typeof f === 'string');
   const src = esLinkViejo ? f : f.data;
   const contenido = esLinkViejo
     ? '<a href="'+escapeHtml(src)+'" target="_blank" rel="noopener" style="color:var(--gold);text-decoration:underline;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:80%">📷 '+escapeHtml(src)+'</a>'
-    : '<a href="'+src+'" target="_blank" rel="noopener"><img src="'+src+'" style="max-width:64px;max-height:64px;border-radius:6px;vertical-align:middle;object-fit:cover"></a>';
+    : '<img src="'+src+'" onclick="abrirVisorFoto(\''+categoria+'\','+idx+')" title="Tocar para ampliar" style="max-width:64px;max-height:64px;border-radius:6px;vertical-align:middle;object-fit:cover;cursor:zoom-in">';
   return '<div class="item-row">'+contenido+
     '<span class="x" onclick="quitarFotoArchivo(\''+categoria+'\','+idx+')">✕</span></div>';
 }
@@ -2798,9 +3287,13 @@ let guardandoVenta = false;
 function guardarVenta(){
   if(guardandoVenta) return;
   const nombre = document.getElementById('v-nombre').value.trim();
-  if(!nombre){ alert('El nombre del cliente es obligatorio.'); return; }
-  if(piezaEditando !== null){ alert('Estás editando una pieza: tocá "Guardar cambios de la pieza" o "Cancelar" antes de guardar la venta.'); return; }
-  if(ventaItems.length === 0){ alert('Agregá al menos un producto.'); return; }
+  if(!nombre){ mostrarToast('El nombre del cliente es obligatorio.'); return; }
+  if(piezaEditando !== null){ mostrarToast('Estás editando una pieza: tocá "Guardar cambios de la pieza" o "Cancelar" antes de guardar la venta.'); return; }
+  if(ventaItems.length === 0){ mostrarToast('Agregá al menos un producto.'); return; }
+
+  const nProd = (ventaFotos.productoFinal||[]).length;
+  const nGuia = (ventaFotos.guiaEnvio||[]).length;
+  const nFotos = nProd + nGuia;
 
   const total = ventaItems.reduce(function(s,it){ return s + it.precio*it.cantidad; }, 0);
   const data = {
@@ -2817,15 +3310,17 @@ function guardarVenta(){
     fechaEnvio: document.getElementById('v-fecha-envio').value || null,
     totalBs: (function(){ const v = parseFloat(document.getElementById('v-total-bs').value); return isNaN(v) ? null : v; })(),
     abonos: ventaAbonos,
-    fotos: ventaFotos,
+    fotosExternas: nFotos > 0,
+    fotosCount: nFotos,
+    fotosProductoCount: nProd,
     actualizadoPor: currentUser.email,
     actualizadoEn: firebase.firestore.FieldValue.serverTimestamp()
   };
 
   // Firestore no deja guardar un documento de más de ~1MB. Si se agregaron muchas
   // fotos, avisamos antes de intentar guardar (en vez de un error raro de Firestore).
-  if(JSON.stringify(data.fotos).length > 900000){
-    alert('Hay demasiadas fotos (o muy pesadas) para esta venta. Quitá alguna antes de guardar — con 2 o 3 por sección alcanza.');
+  if(JSON.stringify(ventaFotos).length > 900000){
+    mostrarToast('Hay demasiadas fotos (o muy pesadas) para esta venta. Quitá alguna antes de guardar — con 2 o 3 por sección alcanza.');
     return;
   }
 
@@ -2836,43 +3331,83 @@ function guardarVenta(){
     guardandoVenta = false;
     bloquearBotonGuardando(btn, false, '✓ Guardar venta');
   };
-  let promesa;
+
+  const ventaRef = ventaActualId ? db.collection('ventas').doc(ventaActualId) : db.collection('ventas').doc();
+  const fotosRef = ventaRef.collection('fotos').doc('galeria');
+  const batch = db.batch();
   if(ventaActualId){
-    promesa = db.collection('ventas').doc(ventaActualId).update(data);
+    data.fotos = firebase.firestore.FieldValue.delete();
+    batch.update(ventaRef, data);
   } else {
     data.creadoPor = currentUser.email;
     data.creadoEn = firebase.firestore.FieldValue.serverTimestamp();
-    promesa = db.collection('ventas').doc().set(data);
-  }
-  confirmarEscritura(promesa).then(function(r){
-    listoGuardar();
-    if(r.aviso) alert('Venta guardada.'+r.aviso);
+    batch.set(ventaRef, data);
     if(cotizacionOrigenId){
-      db.collection('cotizaciones').doc(cotizacionOrigenId).update({ status: 'Convertida' });
-      cotizacionOrigenId = null;
+      batch.update(db.collection('cotizaciones').doc(cotizacionOrigenId), { status: 'Convertida' });
     }
+  }
+  if(nFotos > 0){
+    batch.set(fotosRef, {
+      productoFinal: ventaFotos.productoFinal,
+      guiaEnvio: ventaFotos.guiaEnvio,
+      actualizadoEn: firebase.firestore.FieldValue.serverTimestamp()
+    });
+  } else if(ventaActualId){
+    batch.delete(fotosRef);
+  }
+
+  confirmarEscritura(batch.commit()).then(function(r){
+    fotosCachePorVenta[ventaRef.id] = JSON.parse(JSON.stringify(ventaFotos));
+    listoGuardar();
+    if(r.aviso) mostrarToast('Venta guardada.'+r.aviso);
+    cotizacionOrigenId = null;
     cerrarModalVenta();
-  }).catch(function(err){ listoGuardar(); alert('Error guardando venta: '+err.message); });
+  }).catch(function(err){
+    // Respaldo automático si las reglas de Firestore aún no permiten la subcolección /fotos:
+    if(err && err.code === 'permission-denied' && nFotos > 0){
+      const dataFallback = Object.assign({}, data, { fotos: ventaFotos, fotosExternas: false });
+      const b2 = db.batch();
+      if(ventaActualId){ b2.update(ventaRef, dataFallback); }
+      else {
+        b2.set(ventaRef, dataFallback);
+        if(cotizacionOrigenId) b2.update(db.collection('cotizaciones').doc(cotizacionOrigenId), { status: 'Convertida' });
+      }
+      return confirmarEscritura(b2.commit()).then(function(r2){
+        listoGuardar();
+        cotizacionOrigenId = null;
+        cerrarModalVenta();
+        mostrarToast('Venta guardada (fotos en modo clásico; faltan permisos de subcolección en Firestore).'+(r2.aviso||''));
+      }).catch(function(err2){ listoGuardar(); mostrarToast('Error guardando venta: '+err2.message); });
+    }
+    listoGuardar();
+    mostrarToast('Error guardando venta: '+err.message);
+  });
 }
 function eliminarVenta(){
   if(!ventaActualId) return;
   if(!confirm('¿Eliminar esta venta? Esta acción no se puede deshacer.')) return;
-  confirmarEscritura(db.collection('ventas').doc(ventaActualId).delete()).then(function(){ cerrarModalVenta(); })
-    .catch(function(err){ alert('Error eliminando la venta: '+err.message); });
+  const id = ventaActualId;
+  const ref = db.collection('ventas').doc(id);
+  const batch = db.batch();
+  batch.delete(ref);
+  batch.delete(ref.collection('fotos').doc('galeria'));
+  confirmarEscritura(batch.commit()).then(function(){
+    delete fotosCachePorVenta[id];
+    cerrarModalVenta();
+  }).catch(function(err){ mostrarToast('Error eliminando la venta: '+err.message); });
 }
 
 /* -------------------- 11) RESUMEN DE VENTA -------------------- */
 function renderGaleriaFotos(){
-  function grupo(titulo, lista){
+  function grupo(titulo, categoria, lista){
     if(!lista || lista.length === 0) return '';
-    const miniaturas = lista.map(function(f){
+    const miniaturas = lista.map(function(f, idx){
       const src = (typeof f === 'string') ? f : f.data;
-      return '<a href="'+src+'" target="_blank" rel="noopener">'+
-        '<img src="'+src+'" style="width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--border);margin:0 6px 6px 0"></a>';
+      return '<img src="'+src+'" onclick="abrirVisorFoto(\''+categoria+'\','+idx+')" title="Tocar para ampliar" style="width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--border);margin:0 6px 6px 0;cursor:zoom-in">';
     }).join('');
     return '<div style="margin-bottom:8px"><div class="hint" style="margin-bottom:4px">'+titulo+'</div><div>'+miniaturas+'</div></div>';
   }
-  const html = grupo('📷 Producto terminado', ventaFotos.productoFinal) + grupo('📦 Guía de envío', ventaFotos.guiaEnvio);
+  const html = grupo('📷 Producto terminado', 'productoFinal', ventaFotos.productoFinal) + grupo('📦 Guía de envío', 'guiaEnvio', ventaFotos.guiaEnvio);
   document.getElementById('resumen-fotos').innerHTML = html;
 }
 /* Texto del resumen de una venta. d: { nombre, cedula, celular, empresaEnvio, direccionEnvio,
@@ -2964,23 +3499,357 @@ function waResumenVenta(id){
 }
 function copiarResumen(){ copiarTexto(document.getElementById('resumen-texto')); }
 
-/* -------------------- 12) CSV Y LISTA DE FABRICACIÓN (desde la lista de Ventas) --------------------
-   Reemplazan a las viejas pestañas Reportes y Nombres/Dijes: usan lo que esté filtrado
-   en la lista (filtro, fechas y buscador). */
+/* -------------------- 12) PDF Y LISTA DE FABRICACIÓN (desde la lista de Ventas) --------------------
+   Usan lo que esté filtrado en la lista (filtro, fechas y buscador). */
 function ventasFiltradasLista(){
-  const ids = {};
-  clientesFiltrados.forEach(function(r){ if(r.tipo === 'venta') ids[r.id] = true; });
-  return todasLasVentas.filter(function(v){ return ids[v.id]; });
+  const mapa = {};
+  todasLasVentas.forEach(function(v){ mapa[v.id] = v; });
+  return clientesFiltrados
+    .filter(function(r){ return r.tipo === 'venta' && mapa[r.id]; })
+    .map(function(r){ return mapa[r.id]; });
 }
-function exportarCSVVentas(){
+function exportarPDFVentas(){
   const ventas = ventasFiltradasLista();
-  if(ventas.length === 0){ alert('No hay ventas en la lista para descargar.'); return; }
-  descargarRespaldoVentasCSV(ventas, 'ventas_myriedesign_'+hoyISO()+'.csv');
+  if(ventas.length === 0){ mostrarToast('No hay ventas en la lista para generar el PDF.'); return; }
+
+  const filtroNombres = {
+    todos:'Todas las ventas', deben:'Con saldo pendiente', negociando:'Negociando',
+    vendido:'Vendido', fabricacion:'En fabricación', listo:'Listo', entregado:'Entregado'
+  };
+  const textoBusq = (document.getElementById('clientes-buscar').value || '').trim();
+  const desde = document.getElementById('clientes-desde').value;
+  const hasta = document.getElementById('clientes-hasta').value;
+  const etiquetas = [];
+  if(textoBusq){
+    etiquetas.push('Búsqueda: "'+textoBusq+'"');
+  } else {
+    etiquetas.push('Filtro: '+(filtroNombres[filtroClientes] || filtroClientes));
+    if(desde || hasta){
+      const tipoF = fechasPorClientes === 'entrega' ? 'Entrega' : 'Venta';
+      etiquetas.push(tipoF+': '+(desde ? fmtFecha(desde) : 'inicio')+' al '+(hasta ? fmtFecha(hasta) : 'hoy'));
+    }
+  }
+
+  let totalVendido = 0, totalAbonado = 0, totalSaldo = 0;
+  const filasHtml = ventas.map(function(v, idx){
+    const total = Number(v.total || 0);
+    const abonado = (v.abonos || []).reduce(function(s,a){ return s + Number(a.monto || 0); }, 0);
+    const saldo = total - abonado;
+    totalVendido += total;
+    totalAbonado += abonado;
+    totalSaldo += Math.max(0, saldo);
+
+    const contacto = [
+      v.celular ? 'Tel: '+escapeHtml(v.celular) : '',
+      v.cedula ? 'ID: '+escapeHtml(v.cedula) : '',
+      v.empresaEnvio ? 'Envío: '+escapeHtml(v.empresaEnvio) : ''
+    ].filter(Boolean).join('<br>');
+
+    const fechas = [
+      v.fechaVenta ? '<b>Venta:</b> '+fmtFecha(v.fechaVenta) : '',
+      v.fechaEntrega ? '<b>Entrega:</b> '+fmtFecha(v.fechaEntrega) : '',
+      v.fechaEnvio ? '<b>Enviado:</b> '+fmtFecha(v.fechaEnvio) : ''
+    ].filter(Boolean).join('<br>');
+
+    const piezas = (v.items || []).map(function(it, i){
+      const cant = Number(it.cantidad || 1);
+      const det = camposArray(it).map(escapeHtml).join(' · ');
+      const notas = it.notas ? ' <i>('+escapeHtml(it.notas)+')</i>' : '';
+      return '<div class="pieza">' +
+        '<b>'+(i+1)+'. '+escapeHtml(tipoPiezaTexto(it.tipo))+'</b>' +
+        (cant > 1 ? ' <span class="cant">x'+cant+'</span>' : '') +
+        (det ? ' — '+det : '') + notas +
+        '</div>';
+    }).join('') || '<span class="muted">Sin piezas</span>';
+
+    const stClass = 'st-'+(v.status || 'Aprobado');
+    const saldoHtml = saldo > 0.004
+      ? '<span class="debe">$'+saldo.toFixed(2)+'</span>'
+      : '<span class="pagado">Pagado</span>';
+
+    return '<tr>' +
+      '<td class="num">'+(idx+1)+'</td>' +
+      '<td><div class="cli-nom">'+escapeHtml(v.nombre || '(sin nombre)')+'</div>'+(contacto ? '<div class="sub">'+contacto+'</div>' : '')+'</td>' +
+      '<td class="sub">'+fechas+'</td>' +
+      '<td><span class="badge '+stClass+'">'+escapeHtml(statusTexto(v.status))+'</span></td>' +
+      '<td>'+piezas+'</td>' +
+      '<td class="num">$'+total.toFixed(2)+'</td>' +
+      '<td class="num">$'+abonado.toFixed(2)+'</td>' +
+      '<td class="num">'+saldoHtml+'</td>' +
+      '</tr>';
+  }).join('');
+
+  const tituloArchivo = 'Reporte_Ventas_Myriedesign_'+hoyLocalISO();
+  const docHtml = '<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8">' +
+    '<title>'+escapeHtml(tituloArchivo)+'</title>' +
+    '<style>' +
+      '*{box-sizing:border-box;margin:0;padding:0}' +
+      'body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;color:#1F172A;background:#fff;padding:18px;font-size:12px;line-height:1.4}' +
+      '.topbar{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #7E22CE;padding-bottom:10px;margin-bottom:14px;gap:12px}' +
+      '.brand{font-size:18px;font-weight:800;color:#581C87;letter-spacing:.3px}' +
+      '.meta{font-size:11px;color:#4B5563;margin-top:3px}' +
+      '.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:14px}' +
+      '.kpi{border:1px solid #E5E7EB;border-radius:8px;padding:8px 10px;background:#FAF5FF}' +
+      '.kpi small{display:block;font-size:10px;color:#6B7280;text-transform:uppercase;letter-spacing:.4px}' +
+      '.kpi b{display:block;font-size:15px;margin-top:2px;color:#111827}' +
+      '.kpi.debe-box b{color:#BE123C}' +
+      '.kpi.ok-box b{color:#15803D}' +
+      'table{width:100%;border-collapse:collapse;font-size:11px}' +
+      'th{background:#581C87;color:#fff;text-align:left;padding:7px 6px;font-weight:700;font-size:10.5px;text-transform:uppercase;letter-spacing:.3px}' +
+      'td{border-bottom:1px solid #E5E7EB;padding:7px 6px;vertical-align:top}' +
+      'tr:nth-child(even) td{background:#F9FAFB}' +
+      'tr{page-break-inside:avoid}' +
+      '.num{text-align:right;white-space:nowrap}' +
+      '.cli-nom{font-weight:700;font-size:11.5px;color:#111827}' +
+      '.sub{font-size:10.5px;color:#4B5563;margin-top:2px}' +
+      '.pieza{margin-bottom:3px}.pieza:last-child{margin-bottom:0}' +
+      '.cant{background:#EDE9FE;color:#5B21B6;padding:0 4px;border-radius:4px;font-weight:700;font-size:10px}' +
+      '.badge{display:inline-block;padding:2px 7px;border-radius:999px;font-size:10px;font-weight:700;white-space:nowrap}' +
+      '.st-Aprobado{background:#FCE7F3;color:#9D174D}' +
+      '.st-Fabricacion{background:#F3E8FF;color:#6B21A8}' +
+      '.st-Listo{background:#E0E7FF;color:#3730A3}' +
+      '.st-Enviado{background:#DCFCE7;color:#166534}' +
+      '.debe{color:#BE123C;font-weight:700}' +
+      '.pagado{color:#15803D;font-weight:700}' +
+      '.muted{color:#9CA3AF}' +
+      '.acciones{display:flex;gap:8px;margin-bottom:12px}' +
+      '.btn-p{background:#7E22CE;color:#fff;border:none;border-radius:8px;padding:8px 14px;font-weight:700;font-size:12px;cursor:pointer}' +
+      '.btn-c{background:#F3F4F6;color:#111827;border:1px solid #D1D5DB;border-radius:8px;padding:8px 14px;font-weight:600;font-size:12px;cursor:pointer}' +
+      '@media print{body{padding:0}.no-print{display:none!important}th{-webkit-print-color-adjust:exact;print-color-adjust:exact}.badge,.kpi,tr:nth-child(even) td{-webkit-print-color-adjust:exact;print-color-adjust:exact}@page{size:landscape;margin:10mm}}' +
+    '</style></head><body>' +
+    '<div class="acciones no-print">' +
+      '<button class="btn-p" onclick="window.print()">🖨 Imprimir / Guardar como PDF</button>' +
+      '<button class="btn-c" onclick="window.close()">✕ Cerrar</button>' +
+    '</div>' +
+    '<div class="topbar">' +
+      '<div><div class="brand">✦ MYRIEDESIGN — Reporte de Ventas</div>' +
+      '<div class="meta">'+escapeHtml(etiquetas.join(' · '))+'</div></div>' +
+      '<div class="meta" style="text-align:right"><b>Emitido:</b> '+fmtFecha(hoyLocalISO())+'<br><b>Registros:</b> '+ventas.length+'</div>' +
+    '</div>' +
+    '<div class="kpis">' +
+      '<div class="kpi"><small>Ventas</small><b>'+ventas.length+'</b></div>' +
+      '<div class="kpi"><small>Total vendido</small><b>$'+totalVendido.toFixed(2)+'</b></div>' +
+      '<div class="kpi ok-box"><small>Total abonado</small><b>$'+totalAbonado.toFixed(2)+'</b></div>' +
+      '<div class="kpi '+(totalSaldo>0.004?'debe-box':'ok-box')+'"><small>Saldo pendiente</small><b>$'+totalSaldo.toFixed(2)+'</b></div>' +
+    '</div>' +
+    '<table><thead><tr>' +
+      '<th class="num">#</th><th>Cliente</th><th>Fechas</th><th>Estado</th><th>Detalle de piezas</th>' +
+      '<th class="num">Total</th><th class="num">Abonado</th><th class="num">Saldo</th>' +
+    '</tr></thead><tbody>'+filasHtml+'</tbody></table>' +
+    '<script>window.onload=function(){setTimeout(function(){window.print();},250);};<\/script>' +
+    '</body></html>';
+
+  const w = window.open('', '_blank');
+  if(!w){
+    mostrarToast('El navegador bloqueó la ventana emergente del PDF. Permití ventanas emergentes para esta página e intentá de nuevo.');
+    return;
+  }
+  w.document.open();
+  w.document.write(docHtml);
+  w.document.close();
+}
+
+/* -------------------- 12a) CIERRE MENSUAL (RESUMEN Y PDF) -------------------- */
+const MESES_NOMBRE = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+function nombreMesISO(mesISO){
+  const p = String(mesISO || '').split('-');
+  if(p.length !== 2) return mesISO || '';
+  const m = parseInt(p[1], 10) - 1;
+  return (MESES_NOMBRE[m] || p[1]) + ' ' + p[0];
+}
+function abrirResumenMensual(){
+  const inp = document.getElementById('mes-selector');
+  if(inp && !inp.value) inp.value = hoyLocalISO().slice(0,7);
+  renderResumenMensual();
+  document.getElementById('modal-resumen-mes').classList.remove('hidden');
+}
+function cerrarResumenMensual(){
+  document.getElementById('modal-resumen-mes').classList.add('hidden');
+}
+function cambiarMesResumen(delta){
+  const inp = document.getElementById('mes-selector');
+  const cur = (inp && inp.value) ? inp.value : hoyLocalISO().slice(0,7);
+  const p = cur.split('-');
+  const d = new Date(parseInt(p[0],10), parseInt(p[1],10) - 1 + delta, 1);
+  inp.value = d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0');
+  renderResumenMensual();
+}
+function calcularDatosMes(mesISO){
+  const ventasMes = todasLasVentas.filter(function(v){ return (v.fechaVenta || '').indexOf(mesISO) === 0; });
+  ventasMes.sort(function(a,b){ return (a.fechaVenta||'').localeCompare(b.fechaVenta||''); });
+
+  let totalVendido = 0, saldoPendienteMes = 0;
+  let totalPiezas = 0;
+  const porTipo = {
+    personalizado: { cant: 0, monto: 0 },
+    grabado:       { cant: 0, monto: 0 },
+    bisuteria:     { cant: 0, monto: 0 }
+  };
+  const porStatus = { Aprobado: 0, Fabricacion: 0, Listo: 0, Enviado: 0 };
+
+  ventasMes.forEach(function(v){
+    totalVendido += Number(v.total || 0);
+    const saldo = calcularSaldo(v);
+    if(saldo > 0.004) saldoPendienteMes += saldo;
+    const st = v.status || 'Aprobado';
+    porStatus[st] = (porStatus[st] || 0) + 1;
+    (v.items || []).forEach(function(it){
+      const cant = Number(it.cantidad || 1);
+      const sub = Number(it.precio || 0) * cant;
+      const tipo = (it.tipo === 'grabado' || it.tipo === 'bisuteria') ? it.tipo : 'personalizado';
+      totalPiezas += cant;
+      porTipo[tipo].cant += cant;
+      porTipo[tipo].monto += sub;
+    });
+  });
+
+  // Dinero cobrado real en ese mes: suma todos los abonos con fecha en mesISO (aunque la venta sea de otro mes).
+  let cobradoUsd = 0, cobradoBs = 0, nAbonos = 0;
+  todasLasVentas.forEach(function(v){
+    (v.abonos || []).forEach(function(a){
+      if((a.fecha || '').indexOf(mesISO) === 0){
+        cobradoUsd += Number(a.monto || 0);
+        cobradoBs += Number(a.montoBs || 0);
+        nAbonos++;
+      }
+    });
+  });
+
+  const ticketPromedio = ventasMes.length ? (totalVendido / ventasMes.length) : 0;
+  return {
+    mesISO: mesISO,
+    mesNombre: nombreMesISO(mesISO),
+    ventas: ventasMes,
+    totalVendido: totalVendido,
+    cobradoUsd: cobradoUsd,
+    cobradoBs: cobradoBs,
+    nAbonos: nAbonos,
+    saldoPendienteMes: saldoPendienteMes,
+    ticketPromedio: ticketPromedio,
+    totalPiezas: totalPiezas,
+    porTipo: porTipo,
+    porStatus: porStatus
+  };
+}
+function renderResumenMensual(){
+  const inp = document.getElementById('mes-selector');
+  const mesISO = (inp && inp.value) ? inp.value : hoyLocalISO().slice(0,7);
+  const d = calcularDatosMes(mesISO);
+  const cont = document.getElementById('mes-resumen-cuerpo');
+  if(!cont) return;
+
+  cont.innerHTML =
+    '<div class="hoy-stats" style="margin:0 0 10px 0;padding:0">' +
+      '<div class="hoy-stat"><small>Vendido ('+d.ventas.length+' ventas)</small><b>$'+d.totalVendido.toFixed(2)+'</b></div>' +
+      '<div class="hoy-stat"><small>Cobrado ('+d.nAbonos+' abonos)</small><b style="color:var(--success)">$'+d.cobradoUsd.toFixed(2)+'</b>' +
+        (d.cobradoBs > 0 ? '<div style="font-size:.7rem;color:var(--muted)">Bs. '+fmtBs(d.cobradoBs)+'</div>' : '') + '</div>' +
+      '<div class="hoy-stat"><small>Por cobrar (del mes)</small><b style="color:'+(d.saldoPendienteMes>0.004?'var(--danger)':'var(--success)')+'">$'+d.saldoPendienteMes.toFixed(2)+'</b></div>' +
+      '<div class="hoy-stat"><small>Promedio por venta</small><b>$'+d.ticketPromedio.toFixed(2)+'</b></div>' +
+    '</div>' +
+    '<div class="section-title" style="margin-top:8px">Piezas vendidas ('+d.totalPiezas+')</div>' +
+    '<div class="hoy-detalle">' +
+      lineaFicha('Personalizado', '<b>'+d.porTipo.personalizado.cant+'</b> · $'+d.porTipo.personalizado.monto.toFixed(2)) +
+      lineaFicha('Grabado', '<b>'+d.porTipo.grabado.cant+'</b> · $'+d.porTipo.grabado.monto.toFixed(2)) +
+      lineaFicha('Bisutería', '<b>'+d.porTipo.bisuteria.cant+'</b> · $'+d.porTipo.bisuteria.monto.toFixed(2)) +
+    '</div>' +
+    '<div class="section-title" style="margin-top:10px">Estado de entregas del mes</div>' +
+    '<div class="pills" style="margin-top:6px">' +
+      '<span class="pill vendido">Vendido: '+d.porStatus.Aprobado+'</span>' +
+      '<span class="pill fabricacion">Fabricación: '+d.porStatus.Fabricacion+'</span>' +
+      '<span class="pill listo">Listo: '+d.porStatus.Listo+'</span>' +
+      '<span class="pill entregado">Entregado: '+d.porStatus.Enviado+'</span>' +
+    '</div>' +
+    (d.ventas.length === 0 && d.nAbonos === 0
+      ? '<div class="empty-state" style="padding:12px 0">No hay ventas ni abonos registrados en '+escapeHtml(d.mesNombre)+'.</div>'
+      : '');
+}
+function exportarPDFMensual(){
+  const inp = document.getElementById('mes-selector');
+  const mesISO = (inp && inp.value) ? inp.value : hoyLocalISO().slice(0,7);
+  const d = calcularDatosMes(mesISO);
+  if(d.ventas.length === 0 && d.nAbonos === 0){
+    mostrarToast('No hay datos registrados en '+d.mesNombre+' para generar el PDF.');
+    return;
+  }
+  const filasHtml = d.ventas.map(function(v, idx){
+    const total = Number(v.total || 0);
+    const abonado = (v.abonos || []).reduce(function(s,a){ return s + Number(a.monto || 0); }, 0);
+    const saldo = total - abonado;
+    const piezas = (v.items || []).map(function(it){
+      const cant = Number(it.cantidad || 1);
+      return escapeHtml(tipoPiezaTexto(it.tipo))+(cant>1?' x'+cant:'')+(it.cadena?' ('+escapeHtml(it.cadena)+')':'');
+    }).join(', ');
+    return '<tr>' +
+      '<td class="num">'+(idx+1)+'</td>' +
+      '<td>'+fmtFecha(v.fechaVenta)+'</td>' +
+      '<td><b>'+escapeHtml(v.nombre || '(sin nombre)')+'</b>'+(v.celular?'<div class="sub">'+escapeHtml(v.celular)+'</div>':'')+'</td>' +
+      '<td>'+escapeHtml(statusTexto(v.status))+'</td>' +
+      '<td>'+piezas+'</td>' +
+      '<td class="num">$'+total.toFixed(2)+'</td>' +
+      '<td class="num">$'+abonado.toFixed(2)+'</td>' +
+      '<td class="num">'+(saldo>0.004?'<span class="debe">$'+saldo.toFixed(2)+'</span>':'<span class="pagado">Pagado</span>')+'</td>' +
+      '</tr>';
+  }).join('');
+
+  const docHtml = '<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8">' +
+    '<title>Cierre_'+escapeHtml(d.mesISO)+'_Myriedesign</title>' +
+    '<style>' +
+      '*{box-sizing:border-box;margin:0;padding:0}' +
+      'body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;color:#1F172A;background:#fff;padding:18px;font-size:12px;line-height:1.4}' +
+      '.topbar{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #7E22CE;padding-bottom:10px;margin-bottom:14px}' +
+      '.brand{font-size:18px;font-weight:800;color:#581C87}.meta{font-size:11px;color:#4B5563;margin-top:3px}' +
+      '.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:14px}' +
+      '.kpi{border:1px solid #E5E7EB;border-radius:8px;padding:8px 10px;background:#FAF5FF}' +
+      '.kpi small{display:block;font-size:10px;color:#6B7280;text-transform:uppercase}' +
+      '.kpi b{display:block;font-size:15px;margin-top:2px;color:#111827}' +
+      '.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px}' +
+      '.box{border:1px solid #E5E7EB;border-radius:8px;padding:10px}' +
+      '.box h3{font-size:11px;text-transform:uppercase;color:#581C87;margin-bottom:6px}' +
+      '.linea{display:flex;justify-content:space-between;padding:3px 0;border-bottom:1px solid #F3F4F6;font-size:11.5px}' +
+      'table{width:100%;border-collapse:collapse;font-size:11px;margin-top:6px}' +
+      'th{background:#581C87;color:#fff;text-align:left;padding:6px;font-size:10px;text-transform:uppercase}' +
+      'td{border-bottom:1px solid #E5E7EB;padding:6px;vertical-align:top}tr:nth-child(even) td{background:#F9FAFB}tr{page-break-inside:avoid}' +
+      '.num{text-align:right;white-space:nowrap}.sub{font-size:10px;color:#6B7280}' +
+      '.debe{color:#BE123C;font-weight:700}.pagado{color:#15803D;font-weight:700}' +
+      '.acciones{display:flex;gap:8px;margin-bottom:12px}' +
+      '.btn-p{background:#7E22CE;color:#fff;border:none;border-radius:8px;padding:8px 14px;font-weight:700;font-size:12px;cursor:pointer}' +
+      '.btn-c{background:#F3F4F6;color:#111827;border:1px solid #D1D5DB;border-radius:8px;padding:8px 14px;font-weight:600;font-size:12px;cursor:pointer}' +
+      '@media print{body{padding:0}.no-print{display:none!important}th,.kpi,tr:nth-child(even) td{-webkit-print-color-adjust:exact;print-color-adjust:exact}@page{size:portrait;margin:10mm}}' +
+    '</style></head><body>' +
+    '<div class="acciones no-print"><button class="btn-p" onclick="window.print()">🖨 Imprimir / Guardar como PDF</button><button class="btn-c" onclick="window.close()">✕ Cerrar</button></div>' +
+    '<div class="topbar"><div><div class="brand">✦ MYRIEDESIGN — Cierre de '+escapeHtml(d.mesNombre)+'</div><div class="meta">Resumen mensual de ventas, cobros y producción</div></div><div class="meta" style="text-align:right"><b>Emitido:</b> '+fmtFecha(hoyLocalISO())+'</div></div>' +
+    '<div class="kpis">' +
+      '<div class="kpi"><small>Ventas ('+d.ventas.length+')</small><b>$'+d.totalVendido.toFixed(2)+'</b></div>' +
+      '<div class="kpi"><small>Cobrado en el mes ('+d.nAbonos+')</small><b style="color:#15803D">$'+d.cobradoUsd.toFixed(2)+'</b>'+(d.cobradoBs>0?'<div class="sub">Bs. '+fmtBs(d.cobradoBs)+'</div>':'')+'</div>' +
+      '<div class="kpi"><small>Por cobrar (del mes)</small><b style="color:'+(d.saldoPendienteMes>0.004?'#BE123C':'#15803D')+'">$'+d.saldoPendienteMes.toFixed(2)+'</b></div>' +
+      '<div class="kpi"><small>Promedio por venta</small><b>$'+d.ticketPromedio.toFixed(2)+'</b></div>' +
+    '</div>' +
+    '<div class="grid2">' +
+      '<div class="box"><h3>Piezas vendidas ('+d.totalPiezas+')</h3>' +
+        '<div class="linea"><span>Personalizado</span><b>'+d.porTipo.personalizado.cant+' ($'+d.porTipo.personalizado.monto.toFixed(2)+')</b></div>' +
+        '<div class="linea"><span>Grabado</span><b>'+d.porTipo.grabado.cant+' ($'+d.porTipo.grabado.monto.toFixed(2)+')</b></div>' +
+        '<div class="linea"><span>Bisutería</span><b>'+d.porTipo.bisuteria.cant+' ($'+d.porTipo.bisuteria.monto.toFixed(2)+')</b></div>' +
+      '</div>' +
+      '<div class="box"><h3>Estado de ventas del mes</h3>' +
+        '<div class="linea"><span>Vendido</span><b>'+d.porStatus.Aprobado+'</b></div>' +
+        '<div class="linea"><span>En fabricación</span><b>'+d.porStatus.Fabricacion+'</b></div>' +
+        '<div class="linea"><span>Listo</span><b>'+d.porStatus.Listo+'</b></div>' +
+        '<div class="linea"><span>Entregado</span><b>'+d.porStatus.Enviado+'</b></div>' +
+      '</div>' +
+    '</div>' +
+    (d.ventas.length ? '<table><thead><tr><th class="num">#</th><th>Fecha</th><th>Cliente</th><th>Estado</th><th>Piezas</th><th class="num">Total</th><th class="num">Abonado</th><th class="num">Saldo</th></tr></thead><tbody>'+filasHtml+'</tbody></table>' : '') +
+    '<script>window.onload=function(){setTimeout(function(){window.print();},250);};<\/script>' +
+    '</body></html>';
+
+  const w = window.open('', '_blank');
+  if(!w){ mostrarToast('El navegador bloqueó la ventana emergente del PDF.'); return; }
+  w.document.open();
+  w.document.write(docHtml);
+  w.document.close();
 }
 /* Lista de piezas en fabricación para montar en las cadenas: Myried se la manda a su propio
    WhatsApp. Usa lo filtrado en Ventas (filtro Fabricación, fechas y buscador). Ordenada de la
    entrega más antigua a la más reciente, agrupada por cliente, sin montos ni teléfonos. */
-const WHATSAPP_MYRIED = '584143939905';
 function textoListaFabricacion(){
   const ventas = ventasFiltradasLista().filter(function(v){ return v.status === 'Fabricacion'; });
   if(ventas.length === 0) return '';
@@ -3030,13 +3899,13 @@ function textoListaFabricacion(){
 }
 function enviarListaFabricacion(){
   const msg = textoListaFabricacion();
-  if(!msg){ alert('No hay piezas en fabricación con ese filtro.'); return; }
+  if(!msg){ mostrarToast('No hay piezas en fabricación con ese filtro.'); return; }
   window.open(linkWhatsApp(WHATSAPP_MYRIED, msg.normalize('NFC')), '_blank');
 }
 function copiarListaFabricacion(){
   const msg = textoListaFabricacion();
-  if(!msg){ alert('No hay piezas en fabricación con ese filtro.'); return; }
-  const listo = function(){ alert('Lista copiada ✓. Pegala en tu chat de WhatsApp.'); };
+  if(!msg){ mostrarToast('No hay piezas en fabricación con ese filtro.'); return; }
+  const listo = function(){ mostrarToast('Lista copiada ✓. Pegala en tu chat de WhatsApp.'); };
   if(navigator.clipboard && navigator.clipboard.writeText){
     navigator.clipboard.writeText(msg).then(listo).catch(function(){ copiarConTextarea(msg); listo(); });
   } else { copiarConTextarea(msg); listo(); }
@@ -3163,10 +4032,10 @@ function mensajeSeguimientoCot(c){
     'Queríamos saber si pudo revisar la cotización que le enviamos ('+
     productosCortos(c.items)+', total *$'+Number(c.total||0).toFixed(2)+'*).\n\n'+
     'Si tiene alguna duda o desea hacer algún cambio, con gusto le ayudamos. ¡Quedamos atentos!\n\n'+
-    'Puede contactarnos: wa.me/584143939905\n\n'+
+    'Puede contactarnos: wa.me/'+WHATSAPP_MYRIED+'\n\n'+
     'Le dejamos el catálogo actualizado:\n'+
     '*PERSONALIZADAS CATÁLOGO*\n'+
-    'https://drive.google.com/file/d/1BrFP1DWBJ5XVphT1dmZ1eZOaP6jSRXRA/view?usp=drivesdk';
+    CATALOGO_URL;
 }
 
 let fichaHoyActual = null;
@@ -3233,7 +4102,7 @@ function abrirFichaHoy(tipo, id){
       '</div>'+
       (v.status === 'Listo'
         ? botonesContacto(numeroWhatsApp(v.celular), mensajePedidoListo(datosAvisoListo(v.id)))+
-          (fotosDataUrl(v.fotos && v.fotos.productoFinal).length
+          ((fotosDataUrl(v.fotos && v.fotos.productoFinal).length || (v.fotosExternas && (v.fotosProductoCount > 0 || v.fotosCount > 0)))
             ? '<button class="btn secondary small full" style="margin-top:6px" onclick="compartirListo(\''+v.id+'\')">📤 Compartir foto + mensaje</button>'
             : '')
         : botonesContacto(numeroWhatsApp(v.celular), saldo > 0.004 ? mensajeRecordatorioPago(v, saldo) : ''));
@@ -3249,18 +4118,18 @@ function cerrarFichaHoy(){
 function descartarSeguimiento(id){
   confirmarEscritura(db.collection('cotizaciones').doc(id).update({ seguimientoDescartado: true }))
     .then(cerrarFichaHoy)
-    .catch(function(err){ alert('No se pudo descartar: '+err.message); });
+    .catch(function(err){ mostrarToast('No se pudo descartar: '+err.message); });
 }
 function actualizarSeguimiento(id, fecha){
   // Poner una fecha nueva reactiva el seguimiento aunque se hubiera descartado antes.
   confirmarEscritura(db.collection('cotizaciones').doc(id).update({ seguimiento: fecha, seguimientoDescartado: false }))
     .then(cerrarFichaHoy)
-    .catch(function(err){ alert('No se pudo guardar el seguimiento: '+err.message); });
+    .catch(function(err){ mostrarToast('No se pudo guardar el seguimiento: '+err.message); });
 }
 function posponerSeguimiento(id, dias){ actualizarSeguimiento(id, sumarDias(hoyLocalISO(), dias)); }
 function guardarFechaSeguimiento(id){
   const fecha = document.getElementById('hoy-fecha-seg').value;
-  if(!fecha){ alert('Elegí una fecha.'); return; }
+  if(!fecha){ mostrarToast('Elegí una fecha.'); return; }
   actualizarSeguimiento(id, fecha);
 }
 function irAEditarCotizacion(id){
@@ -3277,6 +4146,29 @@ function copiarNumeroHoy(numero, boton){
 }
 
 /* -------------------- 13) UTILIDADES -------------------- */
+function mostrarToast(msg, tipo){
+  const texto = String(msg == null ? '' : msg);
+  let cont = document.getElementById('toast-container');
+  if(!cont){
+    cont = document.createElement('div');
+    cont.id = 'toast-container';
+    cont.setAttribute('aria-live', 'polite');
+    document.body.appendChild(cont);
+  }
+  const esError = tipo === 'error' || (!tipo && /^(error|no se pudo|no hay|el nombre|el archivo|este archivo|este navegador|esta cotización|esta venta|completá|agregá|ingresá|elegí|seleccioná|la fecha|ese monto|estás|hay demasiadas|iniciá)/i.test(texto));
+  const el = document.createElement('div');
+  el.className = 'toast' + (esError ? ' error' : '');
+  el.textContent = texto;
+  const cerrar = function(){
+    el.classList.remove('visible');
+    setTimeout(function(){ if(el.parentNode) el.parentNode.removeChild(el); }, 220);
+  };
+  el.addEventListener('click', cerrar);
+  cont.appendChild(el);
+  requestAnimationFrame(function(){ el.classList.add('visible'); });
+  const duracion = texto.indexOf('\n') !== -1 || texto.length > 75 ? 4500 : 3000;
+  setTimeout(cerrar, duracion);
+}
 function escapeHtml(str){
   return String(str==null?'':str).replace(/[&<>"']/g, function(c){
     return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
@@ -3287,11 +4179,11 @@ function copiarTexto(textareaEl){
   textareaEl.setSelectionRange(0, 999999);
   if(navigator.clipboard && navigator.clipboard.writeText){
     navigator.clipboard.writeText(textareaEl.value).then(function(){
-      alert('Copiado al portapapeles ✓');
-    }).catch(function(){ document.execCommand('copy'); alert('Copiado ✓'); });
+      mostrarToast('Copiado al portapapeles ✓');
+    }).catch(function(){ document.execCommand('copy'); mostrarToast('Copiado ✓'); });
   } else {
     document.execCommand('copy');
-    alert('Copiado ✓');
+    mostrarToast('Copiado ✓');
   }
 }
 
