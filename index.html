@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Myriedesign - Control de Ventas</title>
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -871,6 +871,15 @@ const firebaseConfig = {
 
 let db, auth;
 let firebaseReady = false;
+let unsubTasaBcv = null;
+let unsubCotizaciones = null;
+let unsubVentas = null;
+
+function limpiarListenersFirestore(){
+  if(unsubTasaBcv){ unsubTasaBcv(); unsubTasaBcv = null; }
+  if(unsubCotizaciones){ unsubCotizaciones(); unsubCotizaciones = null; }
+  if(unsubVentas){ unsubVentas(); unsubVentas = null; }
+}
 
 function initFirebase(){
   if(firebaseConfig.apiKey.indexOf("PEGA_AQUI") !== -1){
@@ -888,6 +897,7 @@ function initFirebase(){
   firebaseReady = true;
 
   auth.onAuthStateChanged(function(user){
+    limpiarListenersFirestore();
     if(user){
       currentUser = user;
       document.getElementById('login-screen').classList.add('hidden');
@@ -957,7 +967,8 @@ function cargarTasaBcvDia(){
       if(document.visibilityState === 'visible') cargarTasaBcvAutomatica(false);
     });
   }
-  db.collection('config').doc('tasaBcv').onSnapshot(function(doc){
+  if(unsubTasaBcv){ unsubTasaBcv(); unsubTasaBcv = null; }
+  unsubTasaBcv = db.collection('config').doc('tasaBcv').onSnapshot(function(doc){
     const data = doc.data() || {};
     data.actualizadoEnMs = (data.actualizadoEn && data.actualizadoEn.toMillis) ? data.actualizadoEn.toMillis() : Date.now();
     tasaBcvDoc = data;
@@ -1811,7 +1822,8 @@ function cancelarEdicionCotizacion(){
 
 let cotizacionesCache = [];
 function cargarCotizacionesPendientes(){
-  db.collection('cotizaciones').where('status','==','Cotizado').onSnapshot(function(snap){
+  if(unsubCotizaciones){ unsubCotizaciones(); unsubCotizaciones = null; }
+  unsubCotizaciones = db.collection('cotizaciones').where('status','==','Cotizado').onSnapshot(function(snap){
     cotizacionesCache = [];
     snap.forEach(function(doc){ cotizacionesCache.push(Object.assign({id:doc.id}, doc.data())); });
     cotizacionesCache.sort(function(a,b){
@@ -2202,7 +2214,8 @@ function borrarPorPeriodo(){
 
 /* -------------------- 7) VENTAS: LISTA -------------------- */
 function cargarVentas(){
-  db.collection('ventas').onSnapshot(function(snap){
+  if(unsubVentas){ unsubVentas(); unsubVentas = null; }
+  unsubVentas = db.collection('ventas').onSnapshot(function(snap){
     todasLasVentas = [];
     snap.forEach(function(doc){
       const v = Object.assign({id:doc.id}, doc.data());
@@ -2211,6 +2224,10 @@ function cargarVentas(){
     todasLasVentas.sort(function(a,b){ return (b.fechaVenta||'').localeCompare(a.fechaVenta||''); });
     hoyVentasListas = true;
     renderVentasLista();
+  }, function(err){
+    console.error('No se pudieron cargar las ventas:', err);
+    const el = document.getElementById('ventas-list');
+    if(el) el.innerHTML = '<div class="empty-state">Error cargando ventas: '+escapeHtml(err.message||String(err))+'</div>';
   });
 }
 function statusClase(status){ return status === 'Fabricacion' ? 'Fabricacion' : status; }
@@ -2461,11 +2478,14 @@ function tarjetaCliente(r, pillsExtra, accion, derecha){
 }
 
 /* -------------------- 8) VENTAS: FORMULARIO / MODAL -------------------- */
-function hoyISO(){ return new Date().toISOString().slice(0,10); }
+function hoyISO(){ return hoyLocalISO(); }
 function sumarDias(fechaISO, dias){
-  const d = new Date(fechaISO+'T00:00:00');
+  const d = new Date(fechaISO+'T12:00:00');
   d.setDate(d.getDate()+dias);
-  return d.toISOString().slice(0,10);
+  const y = d.getFullYear();
+  const m = String(d.getMonth()+1).padStart(2,'0');
+  const day = String(d.getDate()).padStart(2,'0');
+  return y+'-'+m+'-'+day;
 }
 function fmtFecha(iso){
   if(!iso) return '-';
@@ -3032,15 +3052,20 @@ function guardarVenta(){
   } else {
     data.creadoPor = currentUser.email;
     data.creadoEn = firebase.firestore.FieldValue.serverTimestamp();
-    promesa = db.collection('ventas').doc().set(data);
+    if(cotizacionOrigenId){
+      // Operación atómica: crea la venta y marca la cotización como Convertida en un solo batch.
+      const batch = db.batch();
+      batch.set(db.collection('ventas').doc(), data);
+      batch.update(db.collection('cotizaciones').doc(cotizacionOrigenId), { status: 'Convertida' });
+      promesa = batch.commit();
+    } else {
+      promesa = db.collection('ventas').doc().set(data);
+    }
   }
   confirmarEscritura(promesa).then(function(r){
     listoGuardar();
     if(r.aviso) alert('Venta guardada.'+r.aviso);
-    if(cotizacionOrigenId){
-      db.collection('cotizaciones').doc(cotizacionOrigenId).update({ status: 'Convertida' });
-      cotizacionOrigenId = null;
-    }
+    cotizacionOrigenId = null;
     cerrarModalVenta();
   }).catch(function(err){ listoGuardar(); alert('Error guardando venta: '+err.message); });
 }
