@@ -220,7 +220,7 @@
   .pill.etapa{color:var(--muted);border-color:var(--border);}
   .pill.wa{color:#D8B4FE;border-color:#9333EA80;background:#9333EA26;}
   .pills-derecha{margin-left:auto;}
-  .clientes-acciones{display:flex;align-items:center;gap:6px;margin-top:4px;}
+  .clientes-acciones{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:4px;}
   .clientes-acciones .hint{margin-right:auto;}
   .mas-opciones summary{cursor:pointer;color:var(--muted);font-weight:700;}
   .clientes-fechas{align-items:flex-end;margin-bottom:4px;}
@@ -576,7 +576,11 @@
       <div class="clientes-acciones">
         <small class="hint" id="clientes-contador"></small>
         <button type="button" class="btn secondary small" onclick="exportarCSVVentas()">⬇ CSV</button>
+        <button type="button" class="btn secondary small" id="respaldo-exportar-btn" onclick="exportarRespaldoJSON()" title="Descargar respaldo completo en JSON">⬇ Respaldo</button>
+        <button type="button" class="btn secondary small" id="respaldo-importar-btn" onclick="document.getElementById('respaldo-importar-file').click()" title="Restaurar respaldo completo desde JSON">⬆ Restaurar</button>
+        <input type="file" id="respaldo-importar-file" accept=".json,application/json" class="hidden" onchange="importarRespaldoJSON(this)">
       </div>
+      <small class="hint" id="respaldo-estado"></small>
       <!-- Solo con el filtro Fabricación: lista para montar, que Myried se manda a su WhatsApp. -->
       <div class="row hidden" id="clientes-fabricacion-acciones" style="margin:6px 0">
         <button type="button" class="btn small" style="background:#7E22CE;color:#fff" onclick="enviarListaFabricacion()">💬 Enviar a WhatsApp</button>
@@ -586,14 +590,6 @@
     </div>
     <details class="card mas-opciones" ontoggle="if(this.open) elegirTipoBorrar(tipoBorrar)">
       <summary>Más opciones</summary>
-      <div class="section-title" style="margin-top:4px">Respaldo completo (JSON)</div>
-      <small class="hint">Descargá todas las ventas (con abonos y fotos), cotizaciones y configuración en un archivo .json para poder restaurarlos si alguna vez se pierden.</small>
-      <div class="row" style="margin-top:8px">
-        <button type="button" class="btn secondary small" id="respaldo-exportar-btn" onclick="exportarRespaldoJSON()">⬇ Exportar JSON</button>
-        <button type="button" class="btn secondary small" id="respaldo-importar-btn" onclick="document.getElementById('respaldo-importar-file').click()">⬆ Importar JSON</button>
-        <input type="file" id="respaldo-importar-file" accept=".json,application/json" class="hidden" onchange="importarRespaldoJSON(this)">
-      </div>
-      <small class="hint" id="respaldo-estado"></small>
       <div class="section-title">Borrar registros viejos</div>
       <label>Qué borrar</label>
       <div class="filtros" id="borrar-tipos">
