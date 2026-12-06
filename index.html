@@ -352,7 +352,7 @@
     </div>
     <div style="display:flex;align-items:center;gap:8px">
       <!-- Versión: se cambia en cada actualización, para saber si el celular ya tiene la última. -->
-      <small id="app-version" style="color:var(--muted);font-size:.7rem">v. 14/11/26</small>
+      <small id="app-version" style="color:var(--muted);font-size:.7rem">v1.1 · 06/12/26</small>
       <button class="btn secondary small" onclick="doLogout()">Salir</button>
     </div>
   </div>
@@ -586,6 +586,14 @@
     </div>
     <details class="card mas-opciones" ontoggle="if(this.open) elegirTipoBorrar(tipoBorrar)">
       <summary>Más opciones</summary>
+      <div class="section-title" style="margin-top:4px">Respaldo completo (JSON)</div>
+      <small class="hint">Descargá todas las ventas (con abonos y fotos), cotizaciones y configuración en un archivo .json para poder restaurarlos si alguna vez se pierden.</small>
+      <div class="row" style="margin-top:8px">
+        <button type="button" class="btn secondary small" id="respaldo-exportar-btn" onclick="exportarRespaldoJSON()">⬇ Exportar JSON</button>
+        <button type="button" class="btn secondary small" id="respaldo-importar-btn" onclick="document.getElementById('respaldo-importar-file').click()">⬆ Importar JSON</button>
+        <input type="file" id="respaldo-importar-file" accept=".json,application/json" class="hidden" onchange="importarRespaldoJSON(this)">
+      </div>
+      <small class="hint" id="respaldo-estado"></small>
       <div class="section-title">Borrar registros viejos</div>
       <label>Qué borrar</label>
       <div class="filtros" id="borrar-tipos">
@@ -1887,6 +1895,192 @@ function descargarRespaldoCotizacionesCSV(lista){
   a.href = url; a.download = 'respaldo_cotizaciones_myriedesign_'+hoyISO()+'.csv';
   document.body.appendChild(a); a.click(); document.body.removeChild(a);
   URL.revokeObjectURL(url);
+}
+
+/* -------------------- RESPALDO COMPLETO (EXPORTAR / IMPORTAR JSON) --------------------
+   Exporta ventas (con abonos y fotos), cotizaciones (todas, incluidas convertidas) y config
+   preservando IDs y Timestamps de Firestore para poder restaurar sin duplicar registros. */
+let respaldoEnProceso = false;
+function serializarDocFirestore(val){
+  if(val === null || val === undefined) return val;
+  if(typeof val.toMillis === 'function') return { __ts__: val.toMillis() };
+  if(Array.isArray(val)) return val.map(serializarDocFirestore);
+  if(typeof val === 'object'){
+    const out = {};
+    Object.keys(val).forEach(function(k){ out[k] = serializarDocFirestore(val[k]); });
+    return out;
+  }
+  return val;
+}
+function deserializarDocFirestore(val){
+  if(val === null || val === undefined) return val;
+  if(Array.isArray(val)) return val.map(deserializarDocFirestore);
+  if(typeof val === 'object'){
+    if(typeof val.__ts__ === 'number' && Object.keys(val).length === 1){
+      return firebase.firestore.Timestamp.fromMillis(val.__ts__);
+    }
+    if(typeof val.seconds === 'number' && typeof val.nanoseconds === 'number' && Object.keys(val).length === 2){
+      return new firebase.firestore.Timestamp(val.seconds, val.nanoseconds);
+    }
+    const out = {};
+    Object.keys(val).forEach(function(k){ out[k] = deserializarDocFirestore(val[k]); });
+    return out;
+  }
+  return val;
+}
+function setEstadoRespaldo(texto, ocupado){
+  respaldoEnProceso = !!ocupado;
+  const est = document.getElementById('respaldo-estado');
+  if(est) est.textContent = texto || '';
+  const bExp = document.getElementById('respaldo-exportar-btn');
+  const bImp = document.getElementById('respaldo-importar-btn');
+  if(bExp) bExp.disabled = !!ocupado;
+  if(bImp) bImp.disabled = !!ocupado;
+}
+function exportarRespaldoJSON(){
+  if(respaldoEnProceso) return;
+  if(!db || !currentUser){ alert('Iniciá sesión primero.'); return; }
+  setEstadoRespaldo('⏳ Preparando respaldo completo...', true);
+  Promise.all([
+    db.collection('ventas').get(),
+    db.collection('cotizaciones').get(),
+    db.collection('config').get()
+  ]).then(function(snaps){
+    function leerColeccion(snap){
+      const lista = [];
+      snap.forEach(function(doc){
+        lista.push(Object.assign({ id: doc.id }, serializarDocFirestore(doc.data())));
+      });
+      return lista;
+    }
+    const ventas = leerColeccion(snaps[0]);
+    const cotizaciones = leerColeccion(snaps[1]);
+    const config = leerColeccion(snaps[2]);
+    const respaldo = {
+      app: 'Myriedesign - Control de Ventas',
+      formato: 1,
+      versionApp: 'v1.1',
+      exportadoEn: new Date().toISOString(),
+      exportadoPor: currentUser.email || '',
+      ventas: ventas,
+      cotizaciones: cotizaciones,
+      config: config
+    };
+    const json = JSON.stringify(respaldo);
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'respaldo_completo_myriedesign_'+hoyLocalISO()+'.json';
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    const resumen = ventas.length+' ventas, '+cotizaciones.length+' cotizaciones y '+config.length+' config';
+    setEstadoRespaldo('✓ Último respaldo exportado: '+resumen+'.', false);
+    alert('Respaldo completo descargado ✓\n\nIncluye: '+resumen+' (con abonos y fotos).');
+  }).catch(function(err){
+    setEstadoRespaldo('', false);
+    alert('Error exportando respaldo: '+(err.message || err));
+  });
+}
+function importarRespaldoJSON(inputEl){
+  const file = inputEl && inputEl.files && inputEl.files[0];
+  if(!file) return;
+  const limpiarInput = function(){ if(inputEl) inputEl.value = ''; };
+  if(respaldoEnProceso){ limpiarInput(); return; }
+  if(!db || !currentUser){ alert('Iniciá sesión primero.'); limpiarInput(); return; }
+  if(!navigator.onLine && !confirm('Estás sin conexión a internet. Se recomienda importar con conexión para evitar problemas de sincronización. ¿Continuar igual?')){
+    limpiarInput(); return;
+  }
+  const reader = new FileReader();
+  reader.onerror = function(){ limpiarInput(); alert('No se pudo leer el archivo seleccionado.'); };
+  reader.onload = function(){
+    let respaldo;
+    try{
+      respaldo = JSON.parse(reader.result);
+    }catch(e){
+      limpiarInput();
+      alert('El archivo no es un JSON válido.');
+      return;
+    }
+    const ventas = Array.isArray(respaldo && respaldo.ventas) ? respaldo.ventas : null;
+    const cotizaciones = Array.isArray(respaldo && respaldo.cotizaciones) ? respaldo.cotizaciones : null;
+    const config = Array.isArray(respaldo && respaldo.config) ? respaldo.config : [];
+    if(!ventas && !cotizaciones){
+      limpiarInput();
+      alert('Este archivo no parece un respaldo de Myriedesign (no contiene ventas ni cotizaciones).');
+      return;
+    }
+    const nV = ventas ? ventas.length : 0;
+    const nC = cotizaciones ? cotizaciones.length : 0;
+    const nCfg = config.length;
+    if(nV + nC + nCfg === 0){
+      limpiarInput();
+      alert('El archivo de respaldo está vacío.');
+      return;
+    }
+    const fechaExp = respaldo.exportadoEn ? fmtFecha(String(respaldo.exportadoEn).slice(0,10)) : 'fecha desconocida';
+    const msgConfirm = 'Este respaldo ('+fechaExp+') contiene:\n' +
+      '• '+nV+' ventas\n' +
+      '• '+nC+' cotizaciones\n' +
+      '• '+nCfg+' configuraciones\n\n' +
+      'Se restaurarán usando sus mismos IDs (si un registro ya existe se actualiza con el respaldo; los demás registros actuales NO se borran).\n\n' +
+      '¿Querés importar estos datos a Firebase?';
+    if(!confirm(msgConfirm)){ limpiarInput(); return; }
+
+    // Armar lista de operaciones y dividir en lotes seguros (máx 100 docs o ~2.5 MB por batch,
+    // para respetar el límite de 10 MB por batch de Firestore cuando hay ventas con fotos).
+    const ops = [];
+    (ventas || []).forEach(function(d){ ops.push({ col:'ventas', doc:d }); });
+    (cotizaciones || []).forEach(function(d){ ops.push({ col:'cotizaciones', doc:d }); });
+    config.forEach(function(d){ ops.push({ col:'config', doc:d }); });
+
+    const lotes = [];
+    let loteActual = [];
+    let bytesLote = 0;
+    const MAX_DOCS = 100;
+    const MAX_BYTES = 2500000;
+    ops.forEach(function(op){
+      const tam = JSON.stringify(op.doc).length;
+      if(loteActual.length > 0 && (loteActual.length >= MAX_DOCS || bytesLote + tam > MAX_BYTES)){
+        lotes.push(loteActual);
+        loteActual = [];
+        bytesLote = 0;
+      }
+      loteActual.push(op);
+      bytesLote += tam;
+    });
+    if(loteActual.length > 0) lotes.push(loteActual);
+
+    setEstadoRespaldo('⏳ Importando 0/'+lotes.length+' lotes...', true);
+    let cadena = Promise.resolve();
+    lotes.forEach(function(lote, idx){
+      cadena = cadena.then(function(){
+        setEstadoRespaldo('⏳ Importando lote '+(idx+1)+' de '+lotes.length+'...', true);
+        const batch = db.batch();
+        lote.forEach(function(op){
+          const copia = Object.assign({}, op.doc);
+          const id = copia.id ? String(copia.id) : '';
+          delete copia.id;
+          const ref = id ? db.collection(op.col).doc(id) : db.collection(op.col).doc();
+          batch.set(ref, deserializarDocFirestore(copia));
+        });
+        return batch.commit();
+      });
+    });
+
+    cadena.then(function(){
+      borrarCotsCache = null;
+      limpiarInput();
+      const resumen = nV+' ventas, '+nC+' cotizaciones y '+nCfg+' config';
+      setEstadoRespaldo('✓ Respaldo importado: '+resumen+'.', false);
+      alert('¡Importación completada! ✓\n\nSe restauraron: '+resumen+'.');
+    }).catch(function(err){
+      limpiarInput();
+      setEstadoRespaldo('', false);
+      alert('Error importando respaldo: '+(err.message || err));
+    });
+  };
+  reader.readAsText(file);
 }
 
 /* Borrar registros viejos por período (en "Más opciones" de Ventas).
