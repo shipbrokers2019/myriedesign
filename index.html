@@ -2564,8 +2564,9 @@ function registroDeCot(c){
     fecha:c.fecha || '', items:c.items, celular:celularCot(c), saldo:0, status:'Cotizado' };
 }
 function registroDeVenta(v){
+  const nFotos = v.fotosExternas ? Number(v.fotosCount || 0) : contarFotosObj(v.fotos);
   return { tipo:'venta', id:v.id, nombre:v.nombre || '(sin nombre)', total:v.total,
-    fecha:v.fechaVenta || '', fechaEntrega:v.fechaEntrega || '', items:v.items, celular:v.celular, saldo:calcularSaldo(v), status:v.status };
+    fecha:v.fechaVenta || '', fechaEntrega:v.fechaEntrega || '', items:v.items, celular:v.celular, saldo:calcularSaldo(v), status:v.status, nFotos: nFotos };
 }
 /* Tarjeta corta de cliente (usada en Ventas y en Hoy). pillsExtra va antes de WA
    (ej. "Atrasado 2 días" en los seguimientos). accion: JS al tocarla (por defecto, la ficha de Hoy).
@@ -2581,6 +2582,7 @@ function tarjetaCliente(r, pillsExtra, accion, derecha){
     else if(r.status === 'Listo') pills += '<span class="pill listo">Listo</span>';
     else pills += '<span class="pill vendido">Vendido</span>';
     if(r.saldo > 0.004) pills += '<span class="pill debe">Debe $'+r.saldo.toFixed(2)+'</span>';
+    if(r.nFotos > 0) pills += '<span class="pill info">📷 '+r.nFotos+'</span>';
   }
   pills += (pillsExtra || '') + pillWhatsApp(numeroWhatsApp(r.celular), r.tipo === 'venta' ? r.id : '');
   return '<div class="cli-card" onclick="'+(accion || 'abrirFichaHoy(\''+r.tipo+'\',\''+r.id+'\')')+'">'+
@@ -3096,13 +3098,15 @@ function actualizarConteoFotosViejas(){
   const info = document.getElementById('fotos-migrar-info');
   const btn = document.getElementById('fotos-migrar-btn');
   if(!info || !btn) return;
-  const pendientes = ventasConFotosIncrustadas().length;
+  const lista = ventasConFotosIncrustadas();
+  const pendientes = lista.length;
   if(pendientes === 0){
     info.textContent = '✓ Todas las ventas con fotos ya están optimizadas.';
     btn.disabled = true;
     btn.textContent = '✓ Fotos optimizadas';
   } else {
-    info.textContent = 'Hay '+pendientes+' venta'+(pendientes===1?'':'s')+' con fotos guardadas en el documento principal. Optimizarlas acelera la carga de la app.';
+    const nombres = lista.slice(0, 6).map(function(v){ return v.nombre || '(sin nombre)'; }).join(', ');
+    info.textContent = 'Hay '+pendientes+' venta'+(pendientes===1?'':'s')+' con fotos sin optimizar (ej: '+nombres+(pendientes > 6 ? '...' : '')+').';
     btn.disabled = false;
     btn.textContent = '⚡ Optimizar '+pendientes+' venta'+(pendientes===1?'':'s');
   }
