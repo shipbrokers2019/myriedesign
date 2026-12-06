@@ -321,6 +321,10 @@
   .toast{pointer-events:auto;background:#1C1526EE;color:#fff;border:1px solid #C084FC88;border-left:4px solid #C084FC;border-radius:10px;padding:10px 14px;font-size:.86rem;line-height:1.35;box-shadow:0 8px 24px #00000080;white-space:pre-line;opacity:0;transform:translateY(10px);transition:opacity .2s ease,transform .2s ease;cursor:pointer;}
   .toast.visible{opacity:1;transform:translateY(0);}
   .toast.error{border-color:#FF2E9388;border-left-color:#FF2E93;}
+  #visor-foto{position:fixed;inset:0;background:#000000E6;z-index:10000;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;gap:12px;}
+  #visor-foto.hidden{display:none;}
+  #visor-foto img{max-width:94vw;max-height:80vh;object-fit:contain;border-radius:10px;box-shadow:0 12px 36px #000;}
+  #visor-foto .visor-bar{display:flex;gap:10px;align-items:center;}
 </style>
 </head>
 <body>
@@ -3207,12 +3211,43 @@ function quitarFotoArchivo(categoria, idx){
   ventaFotos[categoria].splice(idx,1);
   renderFotosVenta();
 }
+function abrirVisorFoto(categoria, idx){
+  const lista = (ventaFotos && ventaFotos[categoria]) || [];
+  const f = lista[idx];
+  if(!f) return;
+  const src = (typeof f === 'string') ? f : f.data;
+  if(!src) return;
+  let visor = document.getElementById('visor-foto');
+  if(!visor){
+    visor = document.createElement('div');
+    visor.id = 'visor-foto';
+    visor.className = 'hidden';
+    visor.innerHTML =
+      '<img id="visor-foto-img" alt="Foto ampliada">' +
+      '<div class="visor-bar">' +
+        '<a id="visor-foto-descargar" class="btn secondary small" download="foto_myriedesign.jpg" style="text-decoration:none">⬇ Descargar</a>' +
+        '<button type="button" class="btn small" onclick="cerrarVisorFoto()">✕ Cerrar</button>' +
+      '</div>';
+    visor.addEventListener('click', function(e){ if(e.target === visor) cerrarVisorFoto(); });
+    document.body.appendChild(visor);
+  }
+  document.getElementById('visor-foto-img').src = src;
+  const dl = document.getElementById('visor-foto-descargar');
+  dl.href = src;
+  dl.download = (categoria === 'guiaEnvio' ? 'guia_' : 'pieza_') + hoyLocalISO() + '.jpg';
+  visor.classList.remove('hidden');
+}
+function cerrarVisorFoto(){
+  const visor = document.getElementById('visor-foto');
+  if(visor) visor.classList.add('hidden');
+}
+document.addEventListener('keydown', function(e){ if(e.key === 'Escape') cerrarVisorFoto(); });
 function renderFotoItem(f, categoria, idx){
   const esLinkViejo = (typeof f === 'string');
   const src = esLinkViejo ? f : f.data;
   const contenido = esLinkViejo
     ? '<a href="'+escapeHtml(src)+'" target="_blank" rel="noopener" style="color:var(--gold);text-decoration:underline;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:80%">📷 '+escapeHtml(src)+'</a>'
-    : '<a href="'+src+'" target="_blank" rel="noopener"><img src="'+src+'" style="max-width:64px;max-height:64px;border-radius:6px;vertical-align:middle;object-fit:cover"></a>';
+    : '<img src="'+src+'" onclick="abrirVisorFoto(\''+categoria+'\','+idx+')" title="Tocar para ampliar" style="max-width:64px;max-height:64px;border-radius:6px;vertical-align:middle;object-fit:cover;cursor:zoom-in">';
   return '<div class="item-row">'+contenido+
     '<span class="x" onclick="quitarFotoArchivo(\''+categoria+'\','+idx+')">✕</span></div>';
 }
@@ -3346,16 +3381,15 @@ function eliminarVenta(){
 
 /* -------------------- 11) RESUMEN DE VENTA -------------------- */
 function renderGaleriaFotos(){
-  function grupo(titulo, lista){
+  function grupo(titulo, categoria, lista){
     if(!lista || lista.length === 0) return '';
-    const miniaturas = lista.map(function(f){
+    const miniaturas = lista.map(function(f, idx){
       const src = (typeof f === 'string') ? f : f.data;
-      return '<a href="'+src+'" target="_blank" rel="noopener">'+
-        '<img src="'+src+'" style="width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--border);margin:0 6px 6px 0"></a>';
+      return '<img src="'+src+'" onclick="abrirVisorFoto(\''+categoria+'\','+idx+')" title="Tocar para ampliar" style="width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--border);margin:0 6px 6px 0;cursor:zoom-in">';
     }).join('');
     return '<div style="margin-bottom:8px"><div class="hint" style="margin-bottom:4px">'+titulo+'</div><div>'+miniaturas+'</div></div>';
   }
-  const html = grupo('📷 Producto terminado', ventaFotos.productoFinal) + grupo('📦 Guía de envío', ventaFotos.guiaEnvio);
+  const html = grupo('📷 Producto terminado', 'productoFinal', ventaFotos.productoFinal) + grupo('📦 Guía de envío', 'guiaEnvio', ventaFotos.guiaEnvio);
   document.getElementById('resumen-fotos').innerHTML = html;
 }
 /* Texto del resumen de una venta. d: { nombre, cedula, celular, empresaEnvio, direccionEnvio,
