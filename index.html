@@ -384,7 +384,7 @@
       <div class="hoy-stat"><small>Seguimientos</small><b id="hoy-n-seguimientos">0</b></div>
       <div class="hoy-stat"><small>Por cobrar</small><b id="hoy-n-cobrar" style="color:var(--danger)">$0.00</b></div>
       <div class="hoy-stat"><small>En conversación</small><b id="hoy-n-conversacion">0</b></div>
-      <div class="hoy-stat"><small>Cobrado este mes</small><b id="hoy-n-cobrado" style="color:var(--success)">$0.00</b></div>
+      <div class="hoy-stat" style="cursor:pointer" onclick="abrirResumenMensual()" title="Ver cierre mensual"><small>Cobrado este mes ▸</small><b id="hoy-n-cobrado" style="color:var(--success)">$0.00</b></div>
     </div>
     <!-- Buscador (igual al de Ventas): mientras hay algo escrito, los resultados reemplazan las secciones. -->
     <div style="margin:0 12px">
@@ -583,6 +583,7 @@
       </div>
       <div class="clientes-acciones">
         <small class="hint" id="clientes-contador"></small>
+        <button type="button" class="btn secondary small" onclick="abrirResumenMensual()" title="Ver cierre mensual de ventas y cobros">📊 Mes</button>
         <button type="button" class="btn secondary small" onclick="exportarPDFVentas()" title="Generar reporte ordenado en PDF">📄 PDF</button>
         <button type="button" class="btn secondary small" id="respaldo-exportar-btn" onclick="exportarRespaldoJSON()" title="Descargar respaldo completo en JSON">⬇ Respaldo</button>
         <button type="button" class="btn secondary small" id="respaldo-importar-btn" onclick="document.getElementById('respaldo-importar-file').click()" title="Restaurar respaldo completo desde JSON">⬆ Restaurar</button>
@@ -874,6 +875,23 @@
       <button class="btn secondary" onclick="copiarResumen()">📋 Copiar resumen</button>
       <button class="btn" style="background:#7E22CE;color:#fff" onclick="enviarResumenModalWhatsApp()">💬 WhatsApp</button>
     </div>
+  </div>
+</div>
+
+<!-- ====================== MODAL: CIERRE DEL MES ====================== -->
+<div id="modal-resumen-mes" class="modal-overlay hidden" onclick="if(event.target===this) cerrarResumenMensual()">
+  <div class="modal-box">
+    <div class="modal-header">
+      <h2>📊 Cierre del mes</h2>
+      <button class="close-x" onclick="cerrarResumenMensual()">✕</button>
+    </div>
+    <div class="row" style="align-items:center;margin-bottom:10px">
+      <button type="button" class="btn secondary small" style="flex:0 0 auto" onclick="cambiarMesResumen(-1)">◀</button>
+      <input type="month" id="mes-selector" onchange="renderResumenMensual()" style="flex:1;margin:0;text-align:center">
+      <button type="button" class="btn secondary small" style="flex:0 0 auto" onclick="cambiarMesResumen(1)">▶</button>
+    </div>
+    <div id="mes-resumen-cuerpo"></div>
+    <button type="button" class="btn full" style="margin-top:12px" onclick="exportarPDFMensual()">📄 Descargar PDF del mes</button>
   </div>
 </div>
 
@@ -3626,6 +3644,205 @@ function exportarPDFVentas(){
     mostrarToast('El navegador bloqueó la ventana emergente del PDF. Permití ventanas emergentes para esta página e intentá de nuevo.');
     return;
   }
+  w.document.open();
+  w.document.write(docHtml);
+  w.document.close();
+}
+
+/* -------------------- 12a) CIERRE MENSUAL (RESUMEN Y PDF) -------------------- */
+const MESES_NOMBRE = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+function nombreMesISO(mesISO){
+  const p = String(mesISO || '').split('-');
+  if(p.length !== 2) return mesISO || '';
+  const m = parseInt(p[1], 10) - 1;
+  return (MESES_NOMBRE[m] || p[1]) + ' ' + p[0];
+}
+function abrirResumenMensual(){
+  const inp = document.getElementById('mes-selector');
+  if(inp && !inp.value) inp.value = hoyLocalISO().slice(0,7);
+  renderResumenMensual();
+  document.getElementById('modal-resumen-mes').classList.remove('hidden');
+}
+function cerrarResumenMensual(){
+  document.getElementById('modal-resumen-mes').classList.add('hidden');
+}
+function cambiarMesResumen(delta){
+  const inp = document.getElementById('mes-selector');
+  const cur = (inp && inp.value) ? inp.value : hoyLocalISO().slice(0,7);
+  const p = cur.split('-');
+  const d = new Date(parseInt(p[0],10), parseInt(p[1],10) - 1 + delta, 1);
+  inp.value = d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0');
+  renderResumenMensual();
+}
+function calcularDatosMes(mesISO){
+  const ventasMes = todasLasVentas.filter(function(v){ return (v.fechaVenta || '').indexOf(mesISO) === 0; });
+  ventasMes.sort(function(a,b){ return (a.fechaVenta||'').localeCompare(b.fechaVenta||''); });
+
+  let totalVendido = 0, saldoPendienteMes = 0;
+  let totalPiezas = 0;
+  const porTipo = {
+    personalizado: { cant: 0, monto: 0 },
+    grabado:       { cant: 0, monto: 0 },
+    bisuteria:     { cant: 0, monto: 0 }
+  };
+  const porStatus = { Aprobado: 0, Fabricacion: 0, Listo: 0, Enviado: 0 };
+
+  ventasMes.forEach(function(v){
+    totalVendido += Number(v.total || 0);
+    const saldo = calcularSaldo(v);
+    if(saldo > 0.004) saldoPendienteMes += saldo;
+    const st = v.status || 'Aprobado';
+    porStatus[st] = (porStatus[st] || 0) + 1;
+    (v.items || []).forEach(function(it){
+      const cant = Number(it.cantidad || 1);
+      const sub = Number(it.precio || 0) * cant;
+      const tipo = (it.tipo === 'grabado' || it.tipo === 'bisuteria') ? it.tipo : 'personalizado';
+      totalPiezas += cant;
+      porTipo[tipo].cant += cant;
+      porTipo[tipo].monto += sub;
+    });
+  });
+
+  // Dinero cobrado real en ese mes: suma todos los abonos con fecha en mesISO (aunque la venta sea de otro mes).
+  let cobradoUsd = 0, cobradoBs = 0, nAbonos = 0;
+  todasLasVentas.forEach(function(v){
+    (v.abonos || []).forEach(function(a){
+      if((a.fecha || '').indexOf(mesISO) === 0){
+        cobradoUsd += Number(a.monto || 0);
+        cobradoBs += Number(a.montoBs || 0);
+        nAbonos++;
+      }
+    });
+  });
+
+  const ticketPromedio = ventasMes.length ? (totalVendido / ventasMes.length) : 0;
+  return {
+    mesISO: mesISO,
+    mesNombre: nombreMesISO(mesISO),
+    ventas: ventasMes,
+    totalVendido: totalVendido,
+    cobradoUsd: cobradoUsd,
+    cobradoBs: cobradoBs,
+    nAbonos: nAbonos,
+    saldoPendienteMes: saldoPendienteMes,
+    ticketPromedio: ticketPromedio,
+    totalPiezas: totalPiezas,
+    porTipo: porTipo,
+    porStatus: porStatus
+  };
+}
+function renderResumenMensual(){
+  const inp = document.getElementById('mes-selector');
+  const mesISO = (inp && inp.value) ? inp.value : hoyLocalISO().slice(0,7);
+  const d = calcularDatosMes(mesISO);
+  const cont = document.getElementById('mes-resumen-cuerpo');
+  if(!cont) return;
+
+  cont.innerHTML =
+    '<div class="hoy-stats" style="margin:0 0 10px 0;padding:0">' +
+      '<div class="hoy-stat"><small>Vendido ('+d.ventas.length+' ventas)</small><b>$'+d.totalVendido.toFixed(2)+'</b></div>' +
+      '<div class="hoy-stat"><small>Cobrado ('+d.nAbonos+' abonos)</small><b style="color:var(--success)">$'+d.cobradoUsd.toFixed(2)+'</b>' +
+        (d.cobradoBs > 0 ? '<div style="font-size:.7rem;color:var(--muted)">Bs. '+fmtBs(d.cobradoBs)+'</div>' : '') + '</div>' +
+      '<div class="hoy-stat"><small>Por cobrar (del mes)</small><b style="color:'+(d.saldoPendienteMes>0.004?'var(--danger)':'var(--success)')+'">$'+d.saldoPendienteMes.toFixed(2)+'</b></div>' +
+      '<div class="hoy-stat"><small>Promedio por venta</small><b>$'+d.ticketPromedio.toFixed(2)+'</b></div>' +
+    '</div>' +
+    '<div class="section-title" style="margin-top:8px">Piezas vendidas ('+d.totalPiezas+')</div>' +
+    '<div class="hoy-detalle">' +
+      lineaFicha('Personalizado', '<b>'+d.porTipo.personalizado.cant+'</b> · $'+d.porTipo.personalizado.monto.toFixed(2)) +
+      lineaFicha('Grabado', '<b>'+d.porTipo.grabado.cant+'</b> · $'+d.porTipo.grabado.monto.toFixed(2)) +
+      lineaFicha('Bisutería', '<b>'+d.porTipo.bisuteria.cant+'</b> · $'+d.porTipo.bisuteria.monto.toFixed(2)) +
+    '</div>' +
+    '<div class="section-title" style="margin-top:10px">Estado de entregas del mes</div>' +
+    '<div class="pills" style="margin-top:6px">' +
+      '<span class="pill vendido">Vendido: '+d.porStatus.Aprobado+'</span>' +
+      '<span class="pill fabricacion">Fabricación: '+d.porStatus.Fabricacion+'</span>' +
+      '<span class="pill listo">Listo: '+d.porStatus.Listo+'</span>' +
+      '<span class="pill entregado">Entregado: '+d.porStatus.Enviado+'</span>' +
+    '</div>' +
+    (d.ventas.length === 0 && d.nAbonos === 0
+      ? '<div class="empty-state" style="padding:12px 0">No hay ventas ni abonos registrados en '+escapeHtml(d.mesNombre)+'.</div>'
+      : '');
+}
+function exportarPDFMensual(){
+  const inp = document.getElementById('mes-selector');
+  const mesISO = (inp && inp.value) ? inp.value : hoyLocalISO().slice(0,7);
+  const d = calcularDatosMes(mesISO);
+  if(d.ventas.length === 0 && d.nAbonos === 0){
+    mostrarToast('No hay datos registrados en '+d.mesNombre+' para generar el PDF.');
+    return;
+  }
+  const filasHtml = d.ventas.map(function(v, idx){
+    const total = Number(v.total || 0);
+    const abonado = (v.abonos || []).reduce(function(s,a){ return s + Number(a.monto || 0); }, 0);
+    const saldo = total - abonado;
+    const piezas = (v.items || []).map(function(it){
+      const cant = Number(it.cantidad || 1);
+      return escapeHtml(tipoPiezaTexto(it.tipo))+(cant>1?' x'+cant:'')+(it.cadena?' ('+escapeHtml(it.cadena)+')':'');
+    }).join(', ');
+    return '<tr>' +
+      '<td class="num">'+(idx+1)+'</td>' +
+      '<td>'+fmtFecha(v.fechaVenta)+'</td>' +
+      '<td><b>'+escapeHtml(v.nombre || '(sin nombre)')+'</b>'+(v.celular?'<div class="sub">'+escapeHtml(v.celular)+'</div>':'')+'</td>' +
+      '<td>'+escapeHtml(statusTexto(v.status))+'</td>' +
+      '<td>'+piezas+'</td>' +
+      '<td class="num">$'+total.toFixed(2)+'</td>' +
+      '<td class="num">$'+abonado.toFixed(2)+'</td>' +
+      '<td class="num">'+(saldo>0.004?'<span class="debe">$'+saldo.toFixed(2)+'</span>':'<span class="pagado">Pagado</span>')+'</td>' +
+      '</tr>';
+  }).join('');
+
+  const docHtml = '<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8">' +
+    '<title>Cierre_'+escapeHtml(d.mesISO)+'_Myriedesign</title>' +
+    '<style>' +
+      '*{box-sizing:border-box;margin:0;padding:0}' +
+      'body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;color:#1F172A;background:#fff;padding:18px;font-size:12px;line-height:1.4}' +
+      '.topbar{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #7E22CE;padding-bottom:10px;margin-bottom:14px}' +
+      '.brand{font-size:18px;font-weight:800;color:#581C87}.meta{font-size:11px;color:#4B5563;margin-top:3px}' +
+      '.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:14px}' +
+      '.kpi{border:1px solid #E5E7EB;border-radius:8px;padding:8px 10px;background:#FAF5FF}' +
+      '.kpi small{display:block;font-size:10px;color:#6B7280;text-transform:uppercase}' +
+      '.kpi b{display:block;font-size:15px;margin-top:2px;color:#111827}' +
+      '.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px}' +
+      '.box{border:1px solid #E5E7EB;border-radius:8px;padding:10px}' +
+      '.box h3{font-size:11px;text-transform:uppercase;color:#581C87;margin-bottom:6px}' +
+      '.linea{display:flex;justify-content:space-between;padding:3px 0;border-bottom:1px solid #F3F4F6;font-size:11.5px}' +
+      'table{width:100%;border-collapse:collapse;font-size:11px;margin-top:6px}' +
+      'th{background:#581C87;color:#fff;text-align:left;padding:6px;font-size:10px;text-transform:uppercase}' +
+      'td{border-bottom:1px solid #E5E7EB;padding:6px;vertical-align:top}tr:nth-child(even) td{background:#F9FAFB}tr{page-break-inside:avoid}' +
+      '.num{text-align:right;white-space:nowrap}.sub{font-size:10px;color:#6B7280}' +
+      '.debe{color:#BE123C;font-weight:700}.pagado{color:#15803D;font-weight:700}' +
+      '.acciones{display:flex;gap:8px;margin-bottom:12px}' +
+      '.btn-p{background:#7E22CE;color:#fff;border:none;border-radius:8px;padding:8px 14px;font-weight:700;font-size:12px;cursor:pointer}' +
+      '.btn-c{background:#F3F4F6;color:#111827;border:1px solid #D1D5DB;border-radius:8px;padding:8px 14px;font-weight:600;font-size:12px;cursor:pointer}' +
+      '@media print{body{padding:0}.no-print{display:none!important}th,.kpi,tr:nth-child(even) td{-webkit-print-color-adjust:exact;print-color-adjust:exact}@page{size:portrait;margin:10mm}}' +
+    '</style></head><body>' +
+    '<div class="acciones no-print"><button class="btn-p" onclick="window.print()">🖨 Imprimir / Guardar como PDF</button><button class="btn-c" onclick="window.close()">✕ Cerrar</button></div>' +
+    '<div class="topbar"><div><div class="brand">✦ MYRIEDESIGN — Cierre de '+escapeHtml(d.mesNombre)+'</div><div class="meta">Resumen mensual de ventas, cobros y producción</div></div><div class="meta" style="text-align:right"><b>Emitido:</b> '+fmtFecha(hoyLocalISO())+'</div></div>' +
+    '<div class="kpis">' +
+      '<div class="kpi"><small>Ventas ('+d.ventas.length+')</small><b>$'+d.totalVendido.toFixed(2)+'</b></div>' +
+      '<div class="kpi"><small>Cobrado en el mes ('+d.nAbonos+')</small><b style="color:#15803D">$'+d.cobradoUsd.toFixed(2)+'</b>'+(d.cobradoBs>0?'<div class="sub">Bs. '+fmtBs(d.cobradoBs)+'</div>':'')+'</div>' +
+      '<div class="kpi"><small>Por cobrar (del mes)</small><b style="color:'+(d.saldoPendienteMes>0.004?'#BE123C':'#15803D')+'">$'+d.saldoPendienteMes.toFixed(2)+'</b></div>' +
+      '<div class="kpi"><small>Promedio por venta</small><b>$'+d.ticketPromedio.toFixed(2)+'</b></div>' +
+    '</div>' +
+    '<div class="grid2">' +
+      '<div class="box"><h3>Piezas vendidas ('+d.totalPiezas+')</h3>' +
+        '<div class="linea"><span>Personalizado</span><b>'+d.porTipo.personalizado.cant+' ($'+d.porTipo.personalizado.monto.toFixed(2)+')</b></div>' +
+        '<div class="linea"><span>Grabado</span><b>'+d.porTipo.grabado.cant+' ($'+d.porTipo.grabado.monto.toFixed(2)+')</b></div>' +
+        '<div class="linea"><span>Bisutería</span><b>'+d.porTipo.bisuteria.cant+' ($'+d.porTipo.bisuteria.monto.toFixed(2)+')</b></div>' +
+      '</div>' +
+      '<div class="box"><h3>Estado de ventas del mes</h3>' +
+        '<div class="linea"><span>Vendido</span><b>'+d.porStatus.Aprobado+'</b></div>' +
+        '<div class="linea"><span>En fabricación</span><b>'+d.porStatus.Fabricacion+'</b></div>' +
+        '<div class="linea"><span>Listo</span><b>'+d.porStatus.Listo+'</b></div>' +
+        '<div class="linea"><span>Entregado</span><b>'+d.porStatus.Enviado+'</b></div>' +
+      '</div>' +
+    '</div>' +
+    (d.ventas.length ? '<table><thead><tr><th class="num">#</th><th>Fecha</th><th>Cliente</th><th>Estado</th><th>Piezas</th><th class="num">Total</th><th class="num">Abonado</th><th class="num">Saldo</th></tr></thead><tbody>'+filasHtml+'</tbody></table>' : '') +
+    '<script>window.onload=function(){setTimeout(function(){window.print();},250);};<\/script>' +
+    '</body></html>';
+
+  const w = window.open('', '_blank');
+  if(!w){ mostrarToast('El navegador bloqueó la ventana emergente del PDF.'); return; }
   w.document.open();
   w.document.write(docHtml);
   w.document.close();
