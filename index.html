@@ -360,7 +360,7 @@
     </div>
     <div style="display:flex;align-items:center;gap:8px">
       <!-- Versión: se cambia en cada actualización, para saber si el celular ya tiene la última. -->
-      <small id="app-version" style="color:var(--muted);font-size:.7rem">v1.1 · 06/12/26</small>
+      <small id="app-version" style="color:var(--muted);font-size:.7rem">v1.1.1 · 06/12/26</small>
       <button class="btn secondary small" onclick="doLogout()">Salir</button>
     </div>
   </div>
@@ -957,6 +957,7 @@ function initFirebase(){
       cargarVentas();
       cargarTasaBcvDia();
       cargarConfigNegocio();
+      restaurarBorradorCot();
     } else {
       currentUser = null;
       document.getElementById('app-screen').classList.add('hidden');
@@ -1828,6 +1829,7 @@ function guardarCotizacion(){
     // En Cotizar la cotización queda en pantalla para generar el mensaje. Desde ahora
     // "Guardar" actualiza esa misma cotización (no crea otra).
     if(!editandoId) cotizacionEditandoId = ref.id;
+    limpiarBorradorCot();
     btn.textContent = '✓ Guardar cambios';
     document.getElementById('cot-titulo').textContent = 'Cotización guardada ✓';
     document.getElementById('cot-btn-nueva').classList.remove('hidden');
@@ -1861,6 +1863,7 @@ function editarCotizacionPendiente(id){
   const hayBorrador = !cotizacionEditandoId && (cotizacionItems.length > 0 ||
     document.getElementById('cot-referencia').value.trim() || document.getElementById('cot-celular').value.trim());
   if(hayBorrador && !confirm('Tenés una cotización nueva sin guardar en Cotizar. Si editás esta, se pierde lo que estabas cargando. ¿Continuar?')) return;
+  limpiarBorradorCot();
   cotizacionEditandoId = id;
   cotizacionItems = (c.items || []).slice();
   cotFormPiezaAbierto = false;
@@ -1927,7 +1930,110 @@ function cancelarEdicionCotizacion(){
   moverFormCot(false);
   abrirSeccionesCot(false);
   actualizarMontosCotizacion();
+  limpiarBorradorCot();
 }
+
+/* -------------------- BORRADOR AUTOMÁTICO DE COTIZACIÓN --------------------
+   Guarda en localStorage la cotización nueva en curso para que, si el celular
+   recarga la app al ir a WhatsApp y volver, no se pierda ninguna pieza ni campo. */
+const BORRADOR_COT_KEY = 'myriedesign_borrador_cot';
+let borradorCotRestaurado = false;
+function limpiarBorradorCot(){
+  try{ localStorage.removeItem(BORRADOR_COT_KEY); }catch(e){}
+}
+function guardarBorradorCot(){
+  if(cotizacionEditandoId) return;
+  try{
+    const val = function(id){ const el = document.getElementById(id); return el ? el.value : ''; };
+    const pieza = {
+      tipo: tipoPiezaActual.cot || 'personalizado',
+      cadena: val('cot-cadena'),
+      nombre: val('cot-nombre'),
+      nombreAdicional: val('cot-nombre-adic'),
+      dijes: val('cot-dijes'),
+      tipografiaNombre: fuentesSel.cotNombre || '',
+      tipografiaAdicional: fuentesSel.cotAdic || '',
+      tipoMedalla: val('cot-tipo-medalla'),
+      caraFrontal: val('cot-cara-frontal'),
+      caraPosterior: val('cot-cara-posterior'),
+      tipografiaFrontal: fuentesSel.cotFrontal || '',
+      tipografiaPosterior: fuentesSel.cotPosterior || '',
+      tipoBisuteria: val('cot-bisuteria-tipo'),
+      notas: val('cot-notas'),
+      cantidad: val('cot-cantidad'),
+      precio: val('cot-precio')
+    };
+    const hayPiezaEnCurso = Boolean(
+      pieza.cadena.trim() || pieza.nombre.trim() || pieza.nombreAdicional.trim() ||
+      pieza.dijes.trim() || pieza.tipoMedalla.trim() || pieza.caraFrontal.trim() ||
+      pieza.caraPosterior.trim() || pieza.tipoBisuteria.trim() || pieza.notas.trim() ||
+      pieza.precio
+    );
+    const ref = val('cot-referencia');
+    const cel = val('cot-celular');
+    if(cotizacionItems.length === 0 && !ref.trim() && !cel.trim() && !hayPiezaEnCurso){
+      limpiarBorradorCot();
+      return;
+    }
+    const borrador = {
+      guardadoEn: Date.now(),
+      referencia: ref,
+      celular: cel,
+      fecha: val('cot-fecha'),
+      tasa: val('cot-tasa'),
+      abonar: val('cot-abonar'),
+      abonarManual: !!abonarManual,
+      items: cotizacionItems,
+      formPiezaAbierto: !!cotFormPiezaAbierto,
+      pieza: hayPiezaEnCurso ? pieza : null
+    };
+    localStorage.setItem(BORRADOR_COT_KEY, JSON.stringify(borrador));
+  }catch(e){}
+}
+function restaurarBorradorCot(){
+  if(borradorCotRestaurado || cotizacionEditandoId) return;
+  borradorCotRestaurado = true;
+  let b = null;
+  try{ b = JSON.parse(localStorage.getItem(BORRADOR_COT_KEY) || 'null'); }catch(e){}
+  if(!b) return;
+  const tieneItems = Array.isArray(b.items) && b.items.length > 0;
+  const tieneDatos = tieneItems || (b.referencia && b.referencia.trim()) || (b.celular && b.celular.trim()) || !!b.pieza;
+  if(!tieneDatos){ limpiarBorradorCot(); return; }
+
+  cotizacionItems = tieneItems ? b.items.slice() : [];
+  cotFormPiezaAbierto = !!b.formPiezaAbierto || !!b.pieza;
+  cotPiezaEditando = null;
+  document.getElementById('cot-referencia').value = b.referencia || '';
+  document.getElementById('cot-celular').value = b.celular || '';
+  if(b.fecha) document.getElementById('cot-fecha').value = b.fecha;
+  if(b.tasa) document.getElementById('cot-tasa').value = b.tasa;
+  abonarManual = !!b.abonarManual;
+  if(b.abonar !== undefined && b.abonar !== '') document.getElementById('cot-abonar').value = b.abonar;
+
+  if(b.pieza){
+    precargarPiezaCotizacion(b.pieza);
+  } else {
+    limpiarCamposPiezaCot();
+  }
+  actualizarBotonesPiezaCot();
+  renderItemsCotizacion();
+  abrirSeccionesCot(false);
+  mostrarTab('cotizar');
+  const n = cotizacionItems.length;
+  mostrarToast('📝 Borrador de cotización recuperado'+(n ? ' ('+n+' pieza'+(n===1?'':'s')+')' : '')+' ✓');
+}
+(function initAutoguardadoCot(){
+  const cont = document.getElementById('cot-form-cuerpo');
+  if(cont){
+    cont.addEventListener('input', guardarBorradorCot);
+    cont.addEventListener('change', guardarBorradorCot);
+    cont.addEventListener('click', function(){ setTimeout(guardarBorradorCot, 0); });
+  }
+  document.addEventListener('visibilitychange', function(){
+    if(document.visibilityState === 'hidden') guardarBorradorCot();
+  });
+  window.addEventListener('pagehide', guardarBorradorCot);
+})();
 
 let cotizacionesCache = [];
 function cargarCotizacionesPendientes(){
