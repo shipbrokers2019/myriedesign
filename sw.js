@@ -4,10 +4,13 @@
    - Librerías de Firebase, fuentes e íconos: se usan de lo guardado (no cambian).
    - Los datos (Firestore, login, tasa BCV) no pasan por acá: Firebase tiene su propio
      modo sin conexión. */
-const CACHE = 'myriedesign-v1.1.2';
+const CACHE = 'myriedesign-v1.2';
 const PRECARGA = [
   './',
   './index.html',
+  './fonts.css',
+  './styles.css',
+  './app.js',
   './manifest.json',
   './icon-192.png',
   './icon-512.png',
@@ -39,14 +42,18 @@ self.addEventListener('fetch', function(e){
   if(req.method !== 'GET') return;
   const url = new URL(req.url);
 
-  // La página: internet primero, guardada si no hay conexión.
-  if(req.mode === 'navigate' || (url.origin === self.location.origin && /\/(index\.html)?$/.test(url.pathname))){
+  // La página, estilos y lógica (index.html, styles.css, app.js): internet primero, guardados si no hay conexión.
+  if(req.mode === 'navigate' || (url.origin === self.location.origin && /\/(index\.html|styles\.css|app\.js)?$/.test(url.pathname))){
     e.respondWith(fetch(req).then(function(res){
       const copia = res.clone();
-      caches.open(CACHE).then(function(c){ c.put('./index.html', copia); });
+      const cacheKey = req.mode === 'navigate' ? './index.html' : req;
+      caches.open(CACHE).then(function(c){ c.put(cacheKey, copia); });
       return res;
     }).catch(function(){
-      return caches.match('./index.html').then(function(r){ return r || caches.match('./'); });
+      if(req.mode === 'navigate'){
+        return caches.match('./index.html').then(function(r){ return r || caches.match('./'); });
+      }
+      return caches.match(req);
     }));
     return;
   }
