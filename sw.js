@@ -4,13 +4,13 @@
    - Librerías de Firebase, fuentes e íconos: se usan de lo guardado (no cambian).
    - Los datos (Firestore, login, tasa BCV) no pasan por acá: Firebase tiene su propio
      modo sin conexión. */
-const CACHE = 'myriedesign-v1.3';
+const CACHE = 'myriedesign-v1.3.1';
 const PRECARGA = [
   './',
   './index.html',
-  './fonts.css',
-  './styles.css',
-  './app.js',
+  './fonts.css?v=1.3.1',
+  './styles.css?v=1.3.1',
+  './app.js?v=1.3.1',
   './manifest.json',
   './icon-192.png',
   './icon-512.png',
@@ -42,9 +42,9 @@ self.addEventListener('fetch', function(e){
   if(req.method !== 'GET') return;
   const url = new URL(req.url);
 
-  // La página, estilos y lógica (index.html, styles.css, app.js): internet primero, guardados si no hay conexión.
+  // La página, estilos y lógica (index.html, styles.css, app.js): internet primero (sin caché vieja), guardados si no hay conexión.
   if(req.mode === 'navigate' || (url.origin === self.location.origin && /\/(index\.html|styles\.css|app\.js)?$/.test(url.pathname))){
-    e.respondWith(fetch(req).then(function(res){
+    e.respondWith(fetch(req, { cache: 'no-cache' }).then(function(res){
       const copia = res.clone();
       const cacheKey = req.mode === 'navigate' ? './index.html' : req;
       caches.open(CACHE).then(function(c){ c.put(cacheKey, copia); });

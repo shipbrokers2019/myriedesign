@@ -1054,19 +1054,8 @@ function cancelarEdicionCotizacion(){
   limpiarBorradorCot();
 }
 function limpiarCotizacion(){
-  const val = function(id){ const el = document.getElementById(id); return el ? el.value : ''; };
-  const hayPieza = Boolean(
-    val('cot-cadena').trim() || val('cot-nombre').trim() || val('cot-nombre-adic').trim() ||
-    val('cot-dijes').trim() || val('cot-tipo-medalla').trim() || val('cot-cara-frontal').trim() ||
-    val('cot-cara-posterior').trim() || val('cot-bisuteria-tipo').trim() || val('cot-notas').trim() ||
-    val('cot-precio')
-  );
-  const hayDatos = cotizacionItems.length > 0 || val('cot-referencia').trim() || val('cot-celular').trim() || hayPieza;
-  if(!hayDatos){
-    mostrarToast('El formulario ya está vacío.');
-    return;
-  }
   if(!confirm('¿Limpiar todos los datos de esta cotización?')) return;
+  elegirTipoPieza('cot', 'personalizado');
   cancelarEdicionCotizacion();
   mostrarToast('🧹 Cotización limpiada');
 }
