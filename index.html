@@ -57,7 +57,7 @@
     </div>
     <div style="display:flex;align-items:center;gap:8px">
       <!-- Versión: se cambia en cada actualización, para saber si el celular ya tiene la última. -->
-      <small id="app-version" style="color:var(--muted);font-size:.7rem">v1.2 · 06/12/26</small>
+      <small id="app-version" style="color:var(--muted);font-size:.7rem">v1.3 · 07/12/26</small>
       <button class="btn secondary small" onclick="doLogout()">Salir</button>
     </div>
   </div>
@@ -241,6 +241,7 @@
         <button id="cot-guardar-btn" class="btn full" style="background:#9333EA;color:#fff" onclick="guardarCotizacion()">✓ Guardar cotización</button>
         <div class="row" style="margin-top:6px">
           <button class="btn secondary small" onclick="generarMensajeCotizacion()">💬 Generar mensaje</button>
+          <button type="button" id="cot-btn-limpiar" class="btn secondary small" style="color:var(--danger)" onclick="limpiarCotizacion()">🧹 Limpiar</button>
           <button id="cot-btn-eliminar" class="btn secondary small hidden" style="color:var(--danger)" onclick="eliminarCotizacion()">Eliminar cotización</button>
         </div>
       </div>
