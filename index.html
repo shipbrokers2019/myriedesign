@@ -360,7 +360,7 @@
     </div>
     <div style="display:flex;align-items:center;gap:8px">
       <!-- Versión: se cambia en cada actualización, para saber si el celular ya tiene la última. -->
-      <small id="app-version" style="color:var(--muted);font-size:.7rem">v1.1.1 · 06/12/26</small>
+      <small id="app-version" style="color:var(--muted);font-size:.7rem">v1.1.2 · 06/12/26</small>
       <button class="btn secondary small" onclick="doLogout()">Salir</button>
     </div>
   </div>
@@ -1648,6 +1648,10 @@ function actualizarMontosCotizacion(){
   const total = cotizacionItems.reduce(function(s,it){ return s + it.precio*it.cantidad; }, 0);
   const tasa = parseFloat(document.getElementById('cot-tasa').value) || 0;
   const abonarInput = document.getElementById('cot-abonar');
+  // Si el monto manual quedó por encima del nuevo total (ej. al quitar piezas), vuelve al 50%.
+  if(abonarManual && total > 0 && (parseFloat(abonarInput.value) || 0) > total + 0.004){
+    abonarManual = false;
+  }
   if(!abonarManual){
     abonarInput.value = (total*0.5).toFixed(2);
   }
@@ -1659,11 +1663,17 @@ function actualizarMontosCotizacion(){
   document.getElementById('cot-abonar-bs').value = (abonar*tasa).toFixed(2);
   document.getElementById('cot-restante').value = (total-abonar).toFixed(2);
   actualizarResumenesCot();
+  // Si el mensaje ya estaba generado en pantalla, se refresca al instante con las piezas y montos nuevos.
+  const wrap = document.getElementById('cot-mensaje-wrap');
+  if(wrap && !wrap.classList.contains('hidden')){
+    if(cotizacionItems.length === 0){ wrap.classList.add('hidden'); }
+    else if(cotPiezaEditando === null){ generarMensajeCotizacion(true); }
+  }
 }
 
-function generarMensajeCotizacion(){
-  if(avisarSiEditandoPiezaCot()) return;
-  if(cotizacionItems.length === 0){ mostrarToast('Agregá al menos una pieza.'); return; }
+function generarMensajeCotizacion(silencioso){
+  if(!silencioso && avisarSiEditandoPiezaCot()) return;
+  if(cotizacionItems.length === 0){ if(!silencioso) mostrarToast('Agregá al menos una pieza.'); return; }
   let msg = '';
   cotizacionItems.forEach(function(it){
     msg += tipoPiezaTexto(it.tipo)+'\n\n';
@@ -1715,8 +1725,10 @@ function generarMensajeCotizacion(){
   document.getElementById('cot-mensaje').value = msg;
   const wrap = document.getElementById('cot-mensaje-wrap');
   wrap.classList.remove('hidden');
-  wrap.open = true;
-  wrap.scrollIntoView({ behavior:'smooth', block:'start' });
+  if(!silencioso){
+    wrap.open = true;
+    wrap.scrollIntoView({ behavior:'smooth', block:'start' });
+  }
 }
 function copiarMensajeCotizacion(){ copiarTexto(document.getElementById('cot-mensaje')); }
 function enviarWhatsAppCotizacion(){
@@ -1884,8 +1896,12 @@ function editarCotizacionPendiente(id){
     avisoTasa.classList.remove('hidden');
   }
   document.getElementById('cot-total-bs').value = (c.totalBs !== undefined && c.totalBs !== null) ? c.totalBs : '';
-  abonarManual = true;
-  document.getElementById('cot-abonar').value = (c.abonar !== undefined && c.abonar !== null) ? c.abonar : '';
+  // Solo marcamos abonarManual si el abono guardado era distinto al 50% estándar;
+  // así, si se quitan o agregan piezas al editar, el 50% se recalcula solo.
+  const totalCot = cotizacionItems.reduce(function(s,it){ return s + it.precio*it.cantidad; }, 0);
+  const abonoGuardado = (c.abonar !== undefined && c.abonar !== null && c.abonar !== '') ? Number(c.abonar) : null;
+  abonarManual = (abonoGuardado !== null && Math.abs(abonoGuardado - totalCot*0.5) > 0.01);
+  document.getElementById('cot-abonar').value = abonoGuardado !== null ? abonoGuardado : '';
   document.getElementById('cot-mensaje-wrap').classList.add('hidden');
   actualizarMontosCotizacion();
   document.getElementById('cot-guardar-btn').textContent = '✓ Guardar cambios';
