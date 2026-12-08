@@ -4,13 +4,13 @@
    - Librerías de Firebase, fuentes e íconos: se usan de lo guardado (no cambian).
    - Los datos (Firestore, login, tasa BCV) no pasan por acá: Firebase tiene su propio
      modo sin conexión. */
-const CACHE = 'myriedesign-v1.3.1';
+const CACHE = 'myriedesign-v1.3.2';
 const PRECARGA = [
   './',
   './index.html',
-  './fonts.css?v=1.3.1',
-  './styles.css?v=1.3.1',
-  './app.js?v=1.3.1',
+  './fonts.css?v=1.3.2',
+  './styles.css?v=1.3.2',
+  './app.js?v=1.3.2',
   './manifest.json',
   './icon-192.png',
   './icon-512.png',

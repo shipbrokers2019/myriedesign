@@ -24,6 +24,9 @@ let unsubCotizaciones = null;
 let unsubVentas = null;
 let unsubNegocio = null;
 let fotosCachePorVenta = {};
+let fotosPromesaPorVenta = {};
+let cargandoFotosVenta = false;
+let precargaFotosTimer = null;
 
 function limpiarListenersFirestore(){
   if(unsubTasaBcv){ unsubTasaBcv(); unsubTasaBcv = null; }
@@ -31,6 +34,8 @@ function limpiarListenersFirestore(){
   if(unsubVentas){ unsubVentas(); unsubVentas = null; }
   if(unsubNegocio){ unsubNegocio(); unsubNegocio = null; }
   fotosCachePorVenta = {};
+  fotosPromesaPorVenta = {};
+  cargandoFotosVenta = false;
 }
 
 function initFirebase(){
@@ -1739,6 +1744,7 @@ function renderBusquedaHoy(){
         return tarjetaCliente(r, '<span class="pill info">🔎 '+escapeHtml(r.coincidencia.motivo)+'</span>');
       }).join('')
     : '<div class="empty-state">No se encontró "'+escapeHtml(texto)+'".</div>';
+  precargarFotosBusqueda(encontrados);
 }
 function renderClientesLista(){
   const el = document.getElementById('ventas-list');
@@ -1809,6 +1815,7 @@ function renderClientesLista(){
     }
     return tarjetaCliente(r, extra, accion, derecha);
   }).join('');
+  if(buscando) precargarFotosBusqueda(filtrados);
 }
 /* Número para WhatsApp de una cotización: el campo Celular, o (cotizaciones viejas) la referencia. */
 function celularCot(c){
@@ -1868,6 +1875,7 @@ function abrirFormVenta(id, cotizacionPrellenada){
   ventaItems = [];
   ventaAbonos = [];
   ventaFotos = { productoFinal: [], guiaEnvio: [] };
+  cargandoFotosVenta = false;
   document.getElementById('v-btn-eliminar').classList.toggle('hidden', !id);
 
   if(id){
@@ -1890,11 +1898,14 @@ function abrirFormVenta(id, cotizacionPrellenada){
       if(fotosCachePorVenta[id]){
         ventaFotos = JSON.parse(JSON.stringify(fotosCachePorVenta[id]));
       } else {
+        cargandoFotosVenta = true;
         ventaFotos = { productoFinal: [], guiaEnvio: [] };
         cargarFotosVentaRemoto(id).then(function(f){
           if(ventaActualId === id){
+            cargandoFotosVenta = false;
             ventaFotos = JSON.parse(JSON.stringify(f));
             renderFotosVenta();
+            if(!document.getElementById('modal-resumen').classList.contains('hidden')) renderGaleriaFotos();
           }
         });
       }
@@ -2034,7 +2045,9 @@ function actualizarResumenesVenta(){
     : 'Sin piezas';
   document.getElementById('v-sum-pagos').textContent = ventaAbonos.length+' abono'+(ventaAbonos.length===1?'':'s')+' · '+(debe ? 'debe $'+saldo.toFixed(2) : 'pagado');
   document.getElementById('v-sum-envio').textContent = [val('v-empresa-envio'), val('v-fecha-entrega') ? 'entrega aprox. '+fmtFecha(val('v-fecha-entrega')) : ''].filter(Boolean).join(' · ') || 'Sin datos de envío';
-  document.getElementById('v-sum-fotos').textContent = fotos+' foto'+(fotos===1?'':'s');
+  document.getElementById('v-sum-fotos').textContent = cargandoFotosVenta
+    ? '⏳ Cargando fotos...'
+    : fotos+' foto'+(fotos===1?'':'s');
   // Botones para avisar al cliente que su pedido está listo.
   const listo = document.getElementById('v-status').value === 'Listo';
   document.getElementById('v-listo-acciones').classList.toggle('hidden', !listo);
@@ -2330,21 +2343,74 @@ function recalcularSaldoModal(){
 function contarFotosObj(f){
   return ((f && f.productoFinal) ? f.productoFinal.length : 0) + ((f && f.guiaEnvio) ? f.guiaEnvio.length : 0);
 }
+function normalizarFotosDoc(doc){
+  const d = (doc && doc.exists) ? (doc.data() || {}) : {};
+  return {
+    productoFinal: Array.isArray(d.productoFinal) ? d.productoFinal : [],
+    guiaEnvio: Array.isArray(d.guiaEnvio) ? d.guiaEnvio : []
+  };
+}
 function cargarFotosVentaRemoto(ventaId){
   if(fotosCachePorVenta[ventaId]) return Promise.resolve(fotosCachePorVenta[ventaId]);
   if(!db) return Promise.resolve({ productoFinal: [], guiaEnvio: [] });
-  return db.collection('ventas').doc(ventaId).collection('fotos').doc('galeria').get().then(function(doc){
-    const d = doc.exists ? (doc.data() || {}) : {};
-    const res = {
-      productoFinal: Array.isArray(d.productoFinal) ? d.productoFinal : [],
-      guiaEnvio: Array.isArray(d.guiaEnvio) ? d.guiaEnvio : []
-    };
-    fotosCachePorVenta[ventaId] = res;
-    return res;
+  if(fotosPromesaPorVenta[ventaId]) return fotosPromesaPorVenta[ventaId];
+
+  const ref = db.collection('ventas').doc(ventaId).collection('fotos').doc('galeria');
+  // Primero intentamos leer desde el caché local de Firestore (instantáneo si ya se abrió antes),
+  // y en segundo plano refrescamos del servidor por si el otro celular actualizó fotos.
+  const promesa = ref.get({ source: 'cache' }).then(function(doc){
+    if(doc && doc.exists){
+      const resCache = normalizarFotosDoc(doc);
+      fotosCachePorVenta[ventaId] = resCache;
+      ref.get({ source: 'server' }).then(function(serverDoc){
+        if(!serverDoc || !serverDoc.exists) return;
+        const resServer = normalizarFotosDoc(serverDoc);
+        if(JSON.stringify(resServer) !== JSON.stringify(fotosCachePorVenta[ventaId])){
+          fotosCachePorVenta[ventaId] = resServer;
+        }
+      }).catch(function(){});
+      return resCache;
+    }
+    return ref.get().then(function(serverDoc){
+      const res = normalizarFotosDoc(serverDoc);
+      fotosCachePorVenta[ventaId] = res;
+      return res;
+    });
+  }).catch(function(){
+    return ref.get().then(function(serverDoc){
+      const res = normalizarFotosDoc(serverDoc);
+      fotosCachePorVenta[ventaId] = res;
+      return res;
+    });
   }).catch(function(err){
     console.error('No se pudieron cargar fotos de venta '+ventaId+':', err);
     return { productoFinal: [], guiaEnvio: [] };
+  }).then(function(res){
+    delete fotosPromesaPorVenta[ventaId];
+    return res;
   });
+
+  fotosPromesaPorVenta[ventaId] = promesa;
+  return promesa;
+}
+/* Precarga en segundo plano las fotos de las primeras ventas encontradas al buscar,
+   para que al tocar una tarjeta las miniaturas ya estén listas al instante. */
+function precargarFotosBusqueda(registros){
+  if(precargaFotosTimer) clearTimeout(precargaFotosTimer);
+  if(!db || !Array.isArray(registros) || !registros.length) return;
+  precargaFotosTimer = setTimeout(function(){
+    let lanzadas = 0;
+    for(let i = 0; i < registros.length && lanzadas < 4; i++){
+      const r = registros[i];
+      if(!r || r.tipo !== 'venta' || !(r.nFotos > 0)) continue;
+      if(fotosCachePorVenta[r.id] || fotosPromesaPorVenta[r.id]) continue;
+      const v = todasLasVentas.find(function(x){ return x.id === r.id; });
+      if(v && v.fotosExternas){
+        cargarFotosVentaRemoto(r.id);
+        lanzadas++;
+      }
+    }
+  }, 250);
 }
 function ventasConFotosIncrustadas(){
   return todasLasVentas.filter(function(v){ return contarFotosObj(v.fotos) > 0; });
@@ -2503,6 +2569,12 @@ function renderFotoItem(f, categoria, idx){
     '<span class="x" onclick="quitarFotoArchivo(\''+categoria+'\','+idx+')">✕</span></div>';
 }
 function renderFotosVenta(){
+  if(cargandoFotosVenta){
+    document.getElementById('v-fotos-producto').innerHTML = '<div class="hint" style="padding:6px 0">⏳ Cargando fotos...</div>';
+    document.getElementById('v-fotos-guia').innerHTML = '';
+    actualizarResumenesVenta();
+    return;
+  }
   document.getElementById('v-fotos-producto').innerHTML = ventaFotos.productoFinal.map(function(f, idx){
     return renderFotoItem(f, 'productoFinal', idx);
   }).join('');
@@ -2519,6 +2591,7 @@ document.getElementById('modal-venta').addEventListener('change', actualizarResu
 let guardandoVenta = false;
 function guardarVenta(){
   if(guardandoVenta) return;
+  if(cargandoFotosVenta){ mostrarToast('Esperá un segundo a que terminen de cargar las fotos antes de guardar.'); return; }
   const nombre = document.getElementById('v-nombre').value.trim();
   if(!nombre){ mostrarToast('El nombre del cliente es obligatorio.'); return; }
   if(piezaEditando !== null){ mostrarToast('Estás editando una pieza: tocá "Guardar cambios de la pieza" o "Cancelar" antes de guardar la venta.'); return; }
@@ -2632,6 +2705,10 @@ function eliminarVenta(){
 
 /* -------------------- 11) RESUMEN DE VENTA -------------------- */
 function renderGaleriaFotos(){
+  if(cargandoFotosVenta){
+    document.getElementById('resumen-fotos').innerHTML = '<div class="hint">⏳ Cargando fotos...</div>';
+    return;
+  }
   function grupo(titulo, categoria, lista){
     if(!lista || lista.length === 0) return '';
     const miniaturas = lista.map(function(f, idx){
