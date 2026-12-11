@@ -2945,8 +2945,37 @@ function exportarPDFVentas(){
     etiquetas.push('Ordenado por: Fecha de entrega');
   }
 
+  const esFab = filtroClientes === 'fabricacion';
+  const conteoGrupo = {};
+  if(esFab){
+    ventas.forEach(function(v){
+      const k = v.fechaEntrega || '';
+      if(!conteoGrupo[k]) conteoGrupo[k] = { pedidos: 0, piezas: 0 };
+      conteoGrupo[k].pedidos += 1;
+      conteoGrupo[k].piezas += (v.items || []).reduce(function(s,it){ return s + (Number(it.cantidad)||1); }, 0);
+    });
+  }
+  const diasSemanaPdf = ['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado'];
+  function tituloGrupoEntrega(iso){
+    if(!iso) return 'Sin fecha de entrega';
+    const d = new Date(iso+'T12:00:00');
+    const dia = isNaN(d.getTime()) ? '' : diasSemanaPdf[d.getDay()]+' ';
+    return 'Entrega '+dia+fmtFecha(iso);
+  }
+
   let totalVendido = 0, totalAbonado = 0, totalSaldo = 0;
+  let ultimoGrupo = null;
   const filasHtml = ventas.map(function(v, idx){
+    let grupoRow = '';
+    if(esFab){
+      const claveGrupo = v.fechaEntrega || '';
+      if(claveGrupo !== ultimoGrupo){
+        ultimoGrupo = claveGrupo;
+        const c = conteoGrupo[claveGrupo];
+        const resumenGrupo = c.pedidos+' pedido'+(c.pedidos===1?'':'s')+' · '+c.piezas+' pieza'+(c.piezas===1?'':'s');
+        grupoRow = '<tr class="grupo-entrega"><td colspan="8"><span class="grupo-tit">'+escapeHtml(tituloGrupoEntrega(claveGrupo))+'</span><span class="grupo-cnt">'+resumenGrupo+'</span></td></tr>';
+      }
+    }
     const total = Number(v.total || 0);
     const abonado = (v.abonos || []).reduce(function(s,a){ return s + Number(a.monto || 0); }, 0);
     const saldo = total - abonado;
@@ -2960,7 +2989,6 @@ function exportarPDFVentas(){
       v.empresaEnvio ? 'Envío: '+escapeHtml(v.empresaEnvio) : ''
     ].filter(Boolean).join('<br>');
 
-    const esFab = filtroClientes === 'fabricacion';
     const fechas = [
       v.fechaVenta ? '<b>Venta:</b> '+fmtFecha(v.fechaVenta) : '',
       v.fechaEntrega ? (esFab
@@ -2985,7 +3013,7 @@ function exportarPDFVentas(){
       ? '<span class="debe">$'+saldo.toFixed(2)+'</span>'
       : '<span class="pagado">Pagado</span>';
 
-    return '<tr>' +
+    return grupoRow + '<tr>' +
       '<td class="num">'+(idx+1)+'</td>' +
       '<td><div class="cli-nom">'+escapeHtml(v.nombre || '(sin nombre)')+'</div>'+(contacto ? '<div class="sub">'+contacto+'</div>' : '')+'</td>' +
       '<td class="sub">'+fechas+'</td>' +
@@ -3031,11 +3059,15 @@ function exportarPDFVentas(){
       '.pagado{color:#15803D;font-weight:700}' +
       '.entrega-dest{display:inline-block;margin-top:3px;padding:2px 6px;border-radius:5px;background:#F3E8FF;border:1px solid #C084FC;color:#581C87;font-weight:700;font-size:11px;white-space:nowrap}' +
       '.entrega-dest b{color:#7E22CE}' +
+      'tr.grupo-entrega{page-break-after:avoid;break-after:avoid}' +
+      'tr.grupo-entrega td{background:#EDE9FE!important;border-top:2px solid #7E22CE;border-bottom:1px solid #C084FC;border-left:4px solid #7E22CE;padding:6px 10px;color:#3B0764}' +
+      '.grupo-tit{font-weight:800;font-size:11.5px;text-transform:uppercase;letter-spacing:.3px;color:#581C87}' +
+      '.grupo-cnt{float:right;font-weight:700;font-size:10.5px;color:#6B21A8}' +
       '.muted{color:#9CA3AF}' +
       '.acciones{display:flex;gap:8px;margin-bottom:12px}' +
       '.btn-p{background:#7E22CE;color:#fff;border:none;border-radius:8px;padding:8px 14px;font-weight:700;font-size:12px;cursor:pointer}' +
       '.btn-c{background:#F3F4F6;color:#111827;border:1px solid #D1D5DB;border-radius:8px;padding:8px 14px;font-weight:600;font-size:12px;cursor:pointer}' +
-      '@media print{body{padding:0}.no-print{display:none!important}th{-webkit-print-color-adjust:exact;print-color-adjust:exact}.badge,.kpi,.entrega-dest,tr:nth-child(even) td{-webkit-print-color-adjust:exact;print-color-adjust:exact}@page{size:landscape;margin:10mm}}' +
+      '@media print{body{padding:0}.no-print{display:none!important}th{-webkit-print-color-adjust:exact;print-color-adjust:exact}.badge,.kpi,.entrega-dest,tr.grupo-entrega td,tr:nth-child(even) td{-webkit-print-color-adjust:exact;print-color-adjust:exact}@page{size:landscape;margin:10mm}}' +
     '</style></head><body>' +
     '<div class="acciones no-print">' +
       '<button class="btn-p" onclick="window.print()">🖨 Imprimir / Guardar como PDF</button>' +
