@@ -1623,6 +1623,34 @@ function borrarPorPeriodo(){
 }
 
 /* -------------------- 7) VENTAS: LISTA -------------------- */
+let entregasFinDeSemanaRevisadas = false;
+function corregirEntregasFinDeSemana(){
+  if(entregasFinDeSemanaRevisadas || !currentUser) return;
+  const porCorregir = todasLasVentas.filter(function(v){
+    if(v.status === 'Enviado' || !v.fechaEntrega) return false;
+    return siguienteDiaHabil(v.fechaEntrega) !== v.fechaEntrega;
+  });
+  if(porCorregir.length === 0){
+    entregasFinDeSemanaRevisadas = true;
+    return;
+  }
+  entregasFinDeSemanaRevisadas = true;
+  const lote = porCorregir.slice(0, 400);
+  const batch = db.batch();
+  lote.forEach(function(v){
+    batch.update(db.collection('ventas').doc(v.id), {
+      fechaEntrega: siguienteDiaHabil(v.fechaEntrega),
+      actualizadoPor: currentUser.email,
+      actualizadoEn: firebase.firestore.FieldValue.serverTimestamp()
+    });
+  });
+  batch.commit().then(function(){
+    mostrarToast('📅 Se ajustaron '+lote.length+' pedido'+(lote.length===1?'':'s')+' con entrega en fin de semana al lunes siguiente.');
+  }).catch(function(err){
+    entregasFinDeSemanaRevisadas = false;
+    console.error('Error ajustando entregas de fin de semana:', err);
+  });
+}
 function cargarVentas(){
   if(unsubVentas){ unsubVentas(); unsubVentas = null; }
   unsubVentas = db.collection('ventas').onSnapshot(function(snap){
@@ -1634,6 +1662,7 @@ function cargarVentas(){
     todasLasVentas.sort(function(a,b){ return (b.fechaVenta||'').localeCompare(a.fechaVenta||''); });
     hoyVentasListas = true;
     renderVentasLista();
+    corregirEntregasFinDeSemana();
   }, function(err){
     console.error('No se pudieron cargar las ventas:', err);
     const el = document.getElementById('ventas-list');
@@ -2888,6 +2917,12 @@ function ventasFiltradasLista(){
 function exportarPDFVentas(){
   const ventas = ventasFiltradasLista();
   if(ventas.length === 0){ mostrarToast('No hay ventas en la lista para generar el PDF.'); return; }
+  if(filtroClientes === 'fabricacion'){
+    ventas.sort(function(a,b){
+      const fa = a.fechaEntrega || '9999', fb = b.fechaEntrega || '9999';
+      return fa !== fb ? fa.localeCompare(fb) : String(a.nombre||'').localeCompare(String(b.nombre||''));
+    });
+  }
 
   const filtroNombres = {
     todos:'Todas las ventas', deben:'Con saldo pendiente', negociando:'Negociando',
@@ -2905,6 +2940,9 @@ function exportarPDFVentas(){
       const tipoF = fechasPorClientes === 'entrega' ? 'Entrega' : 'Venta';
       etiquetas.push(tipoF+': '+(desde ? fmtFecha(desde) : 'inicio')+' al '+(hasta ? fmtFecha(hasta) : 'hoy'));
     }
+  }
+  if(filtroClientes === 'fabricacion'){
+    etiquetas.push('Ordenado por: Fecha de entrega');
   }
 
   let totalVendido = 0, totalAbonado = 0, totalSaldo = 0;
