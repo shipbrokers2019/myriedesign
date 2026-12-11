@@ -654,21 +654,39 @@ function avisarSiEditandoPiezaCot(){
   mostrarToast('Estás editando una pieza: tocá "Guardar cambios de la pieza" o "Cancelar" primero.');
   return true;
 }
+function onFechaCotChange(){
+  const f = document.getElementById('cot-fecha').value;
+  if(f) document.getElementById('cot-fecha-entrega').value = siguienteDiaHabil(sumarDias(f, 15));
+  actualizarResumenesCot();
+}
+function onFechaCotEntregaChange(){
+  const input = document.getElementById('cot-fecha-entrega');
+  const val = input.value;
+  if(val){
+    const ajustada = siguienteDiaHabil(val);
+    if(ajustada !== val){
+      input.value = ajustada;
+      mostrarToast('La fecha caía en fin de semana; se ajustó al lunes '+fmtFecha(ajustada)+'.');
+    }
+  }
+  actualizarResumenesCot();
+}
 /* Resumen de arriba y líneas de cada sección cerrada del Cotizador. */
 function actualizarResumenesCot(){
   const ref = document.getElementById('cot-referencia').value.trim();
   const cel = document.getElementById('cot-celular').value.trim();
   const fecha = document.getElementById('cot-fecha').value;
+  const fechaEntrega = document.getElementById('cot-fecha-entrega').value;
   const tasa = parseFloat(document.getElementById('cot-tasa').value) || 0;
   const total = cotizacionItems.reduce(function(s,it){ return s + it.precio*it.cantidad; }, 0);
   const abonar = parseFloat(document.getElementById('cot-abonar').value) || 0;
   const n = cotizacionItems.length;
   document.getElementById('cot-res-ref').textContent = ref || '(sin referencia)';
-  document.getElementById('cot-res-contacto').textContent = [cel, fecha ? fmtFecha(fecha) : '', tasa ? 'Tasa '+fmtDolar(tasa) : ''].filter(Boolean).join(' · ');
+  document.getElementById('cot-res-contacto').textContent = [cel, fecha ? fmtFecha(fecha) : '', fechaEntrega ? 'Entrega '+fmtFecha(fechaEntrega) : '', tasa ? 'Tasa '+fmtDolar(tasa) : ''].filter(Boolean).join(' · ');
   document.getElementById('cot-res-total').textContent = '$'+total.toFixed(2);
   document.getElementById('cot-res-abona').textContent = '$'+abonar.toFixed(2);
   document.getElementById('cot-res-restante').textContent = '$'+(total-abonar).toFixed(2);
-  document.getElementById('cot-sum-cliente').textContent = [ref, cel, fecha ? fmtFecha(fecha) : ''].filter(Boolean).join(' · ') || 'Falta completar';
+  document.getElementById('cot-sum-cliente').textContent = [ref, cel, fechaEntrega ? 'Entrega '+fmtFecha(fechaEntrega) : (fecha ? fmtFecha(fecha) : '')].filter(Boolean).join(' · ') || 'Falta completar';
   document.getElementById('cot-sum-piezas').textContent = n ? n+' pieza'+(n===1?'':'s')+' · '+descripcionPiezas(cotizacionItems) : 'Sin piezas';
   document.getElementById('cot-sum-montos').textContent = 'Abona $'+abonar.toFixed(2)+(tasa ? ' · Bs. '+fmtBs(abonar*tasa) : '');
 }
@@ -818,6 +836,11 @@ function generarMensajeCotizacion(silencioso){
   const abonarBs = abonar*tasa;
   const pct = total > 0 ? Math.round((abonar/total)*100) : 50;
   const fecha = document.getElementById('cot-fecha').value || hoyISO();
+  const rawCotEntrega = document.getElementById('cot-fecha-entrega').value;
+  const fechaEntrega = rawCotEntrega ? siguienteDiaHabil(rawCotEntrega) : siguienteDiaHabil(sumarDias(fecha, 15));
+  if(fechaEntrega !== rawCotEntrega){
+    document.getElementById('cot-fecha-entrega').value = fechaEntrega;
+  }
 
   msg += 'Total: $'+fmtDolar(total)+'\n';
   msg += 'Monto a Abonar para agendar '+pct+'%:\n';
@@ -825,7 +848,9 @@ function generarMensajeCotizacion(silencioso){
   msg += 'Bs. '+fmtBs(abonarBs)+'\n\n';
   msg += PAGO_INFO.metodo+'\n'+PAGO_INFO.banco+'\nC.I '+PAGO_INFO.ci+'\n'+PAGO_INFO.telefono+'\n\n';
   msg += 'Realizamos envios por:\n'+ENVIOS_EMPRESAS+'\n\n';
-  msg += 'Fecha: '+fmtFecha(fecha)+'\n\n';
+  msg += 'Fecha: '+fmtFecha(fecha)+'\n';
+  if(fechaEntrega) msg += 'Fecha aproximada de entrega: '+fmtFecha(fechaEntrega)+'\n';
+  msg += '\n';
   msg += 'Monto en Bs. Valido hasta 5:00pm de hoy\n\n';
   msg += 'La diferencia del '+(100-pct)+'% se cancela inmediatamente al terminar su pieza o en un plazo máximo de 5 días después de terminada esta.';
 
@@ -907,10 +932,17 @@ function guardarCotizacion(){
   const abonarInput = parseFloat(document.getElementById('cot-abonar').value);
   const abonar = isNaN(abonarInput) ? (total*0.5) : abonarInput;
   const totalBsVal = parseFloat(document.getElementById('cot-total-bs').value);
+  const fechaCot = document.getElementById('cot-fecha').value || hoyISO();
+  const rawCotEntrega = document.getElementById('cot-fecha-entrega').value;
+  const fechaEntregaCot = rawCotEntrega ? siguienteDiaHabil(rawCotEntrega) : siguienteDiaHabil(sumarDias(fechaCot, 15));
+  if(fechaEntregaCot !== rawCotEntrega){
+    document.getElementById('cot-fecha-entrega').value = fechaEntregaCot;
+  }
   const data = {
     referencia: referencia,
     celular: document.getElementById('cot-celular').value.trim(),
-    fecha: document.getElementById('cot-fecha').value || hoyISO(),
+    fecha: fechaCot,
+    fechaEntrega: fechaEntregaCot,
     tasaBcv: tasa,
     totalBs: isNaN(totalBsVal) ? null : totalBsVal,
     abonar: abonar,
@@ -994,6 +1026,7 @@ function editarCotizacionPendiente(id){
   document.getElementById('cot-referencia').value = c.referencia || '';
   document.getElementById('cot-celular').value = c.celular || '';
   document.getElementById('cot-fecha').value = c.fecha || hoyISO();
+  document.getElementById('cot-fecha-entrega').value = c.fechaEntrega ? siguienteDiaHabil(c.fechaEntrega) : siguienteDiaHabil(sumarDias(c.fecha || hoyISO(), 15));
   document.getElementById('cot-tasa').value = c.tasaBcv || '';
   // Cotización de otro día: el monto en Bs. ya no vale, se recalcula con la tasa de hoy.
   const avisoTasa = document.getElementById('cot-aviso-tasa');
@@ -1042,7 +1075,9 @@ function cancelarEdicionCotizacion(){
   renderItemsCotizacion();
   document.getElementById('cot-referencia').value = '';
   document.getElementById('cot-celular').value = '';
-  document.getElementById('cot-fecha').value = hoyISO();
+  const hoy = hoyISO();
+  document.getElementById('cot-fecha').value = hoy;
+  document.getElementById('cot-fecha-entrega').value = siguienteDiaHabil(sumarDias(hoy, 15));
   document.getElementById('cot-tasa').value = tasaBcvDia || '';
   document.getElementById('cot-total-bs').value = '';
   document.getElementById('cot-abonar').value = '';
@@ -1112,6 +1147,7 @@ function guardarBorradorCot(){
       referencia: ref,
       celular: cel,
       fecha: val('cot-fecha'),
+      fechaEntrega: val('cot-fecha-entrega'),
       tasa: val('cot-tasa'),
       abonar: val('cot-abonar'),
       abonarManual: !!abonarManual,
@@ -1138,6 +1174,7 @@ function restaurarBorradorCot(){
   document.getElementById('cot-referencia').value = b.referencia || '';
   document.getElementById('cot-celular').value = b.celular || '';
   if(b.fecha) document.getElementById('cot-fecha').value = b.fecha;
+  if(b.fechaEntrega) document.getElementById('cot-fecha-entrega').value = siguienteDiaHabil(b.fechaEntrega);
   if(b.tasa) document.getElementById('cot-tasa').value = b.tasa;
   abonarManual = !!b.abonarManual;
   if(b.abonar !== undefined && b.abonar !== '') document.getElementById('cot-abonar').value = b.abonar;
@@ -1864,6 +1901,15 @@ function sumarDias(fechaISO, dias){
   const day = String(d.getDate()).padStart(2,'0');
   return y+'-'+m+'-'+day;
 }
+function siguienteDiaHabil(fechaISO){
+  if(!fechaISO) return '';
+  const d = new Date(fechaISO+'T12:00:00');
+  if(isNaN(d.getTime())) return fechaISO;
+  const dia = d.getDay(); // 0 = domingo, 6 = sábado
+  if(dia === 6) return sumarDias(fechaISO, 2);
+  if(dia === 0) return sumarDias(fechaISO, 1);
+  return fechaISO;
+}
 function fmtFecha(iso){
   if(!iso) return '-';
   const p = iso.split('-');
@@ -1922,7 +1968,10 @@ function abrirFormVenta(id, cotizacionPrellenada){
     document.getElementById('v-direccion-envio').value = '';
     const fv = hoyISO();
     document.getElementById('v-fecha-venta').value = fv;
-    document.getElementById('v-fecha-entrega').value = sumarDias(fv, 15);
+    const entregaInicial = (cotizacionPrellenada && cotizacionPrellenada.fechaEntrega && cotizacionPrellenada.fechaEntrega >= fv)
+      ? siguienteDiaHabil(cotizacionPrellenada.fechaEntrega)
+      : siguienteDiaHabil(sumarDias(fv, 15));
+    document.getElementById('v-fecha-entrega').value = entregaInicial;
     document.getElementById('v-status').value = 'Aprobado';
     document.getElementById('v-fecha-envio').value = '';
     document.getElementById('v-total-bs').value = '';
@@ -1992,10 +2041,21 @@ function cerrarModalVenta(){
   cotizacionOrigenId = null;
 }
 function onFechaVentaChange(){
-  // Si el usuario cambia la fecha de venta y la entrega todavía no fue tocada manualmente,
-  // recalculamos como fecha venta + 15 días (comportamiento por defecto).
+  // Si el usuario cambia la fecha de venta, recalculamos como fecha venta + 15 días,
+  // ajustado al siguiente día hábil si cae en fin de semana.
   const fv = document.getElementById('v-fecha-venta').value;
-  if(fv) document.getElementById('v-fecha-entrega').value = sumarDias(fv, 15);
+  if(fv) document.getElementById('v-fecha-entrega').value = siguienteDiaHabil(sumarDias(fv, 15));
+}
+function onFechaEntregaChange(){
+  const input = document.getElementById('v-fecha-entrega');
+  const val = input.value;
+  if(!val) return;
+  const ajustada = siguienteDiaHabil(val);
+  if(ajustada !== val){
+    input.value = ajustada;
+    mostrarToast('La fecha caía en fin de semana; se ajustó al lunes '+fmtFecha(ajustada)+'.');
+    actualizarResumenesVenta();
+  }
 }
 const STATUS_COLORES = { Aprobado:'#F9A8D4', Fabricacion:'#C084FC', Listo:'#A855F7', Enviado:'#FFFFFF' };
 function onStatusChange(){
@@ -2601,6 +2661,13 @@ function guardarVenta(){
   const nGuia = (ventaFotos.guiaEnvio||[]).length;
   const nFotos = nProd + nGuia;
 
+  const rawFechaEntrega = document.getElementById('v-fecha-entrega').value;
+  const statusVenta = document.getElementById('v-status').value;
+  const fechaEntregaFinal = (statusVenta !== 'Enviado' && rawFechaEntrega) ? siguienteDiaHabil(rawFechaEntrega) : rawFechaEntrega;
+  if(fechaEntregaFinal !== rawFechaEntrega){
+    document.getElementById('v-fecha-entrega').value = fechaEntregaFinal;
+  }
+
   const total = ventaItems.reduce(function(s,it){ return s + it.precio*it.cantidad; }, 0);
   const data = {
     nombre: nombre,
@@ -2611,8 +2678,8 @@ function guardarVenta(){
     items: ventaItems,
     total: total,
     fechaVenta: document.getElementById('v-fecha-venta').value,
-    fechaEntrega: document.getElementById('v-fecha-entrega').value,
-    status: document.getElementById('v-status').value,
+    fechaEntrega: fechaEntregaFinal,
+    status: statusVenta,
     fechaEnvio: document.getElementById('v-fecha-envio').value || null,
     totalBs: (function(){ const v = parseFloat(document.getElementById('v-total-bs').value); return isNaN(v) ? null : v; })(),
     abonos: ventaAbonos,
@@ -3513,5 +3580,7 @@ function copiarTexto(textareaEl){
 });
 elegirTipoPieza('cot', 'personalizado');
 elegirTipoPieza('v-item', 'personalizado');
-document.getElementById('cot-fecha').value = hoyISO();
+const hoyInicio = hoyISO();
+document.getElementById('cot-fecha').value = hoyInicio;
+document.getElementById('cot-fecha-entrega').value = siguienteDiaHabil(sumarDias(hoyInicio, 15));
 initFirebase();
