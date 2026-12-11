@@ -2960,9 +2960,12 @@ function exportarPDFVentas(){
       v.empresaEnvio ? 'Envío: '+escapeHtml(v.empresaEnvio) : ''
     ].filter(Boolean).join('<br>');
 
+    const esFab = filtroClientes === 'fabricacion';
     const fechas = [
       v.fechaVenta ? '<b>Venta:</b> '+fmtFecha(v.fechaVenta) : '',
-      v.fechaEntrega ? '<b>Entrega:</b> '+fmtFecha(v.fechaEntrega) : '',
+      v.fechaEntrega ? (esFab
+        ? '<span class="entrega-dest"><b>Entrega:</b> '+fmtFecha(v.fechaEntrega)+'</span>'
+        : '<b>Entrega:</b> '+fmtFecha(v.fechaEntrega)) : '',
       v.fechaEnvio ? '<b>Enviado:</b> '+fmtFecha(v.fechaEnvio) : ''
     ].filter(Boolean).join('<br>');
 
@@ -3026,11 +3029,13 @@ function exportarPDFVentas(){
       '.st-Enviado{background:#DCFCE7;color:#166534}' +
       '.debe{color:#BE123C;font-weight:700}' +
       '.pagado{color:#15803D;font-weight:700}' +
+      '.entrega-dest{display:inline-block;margin-top:3px;padding:2px 6px;border-radius:5px;background:#F3E8FF;border:1px solid #C084FC;color:#581C87;font-weight:700;font-size:11px;white-space:nowrap}' +
+      '.entrega-dest b{color:#7E22CE}' +
       '.muted{color:#9CA3AF}' +
       '.acciones{display:flex;gap:8px;margin-bottom:12px}' +
       '.btn-p{background:#7E22CE;color:#fff;border:none;border-radius:8px;padding:8px 14px;font-weight:700;font-size:12px;cursor:pointer}' +
       '.btn-c{background:#F3F4F6;color:#111827;border:1px solid #D1D5DB;border-radius:8px;padding:8px 14px;font-weight:600;font-size:12px;cursor:pointer}' +
-      '@media print{body{padding:0}.no-print{display:none!important}th{-webkit-print-color-adjust:exact;print-color-adjust:exact}.badge,.kpi,tr:nth-child(even) td{-webkit-print-color-adjust:exact;print-color-adjust:exact}@page{size:landscape;margin:10mm}}' +
+      '@media print{body{padding:0}.no-print{display:none!important}th{-webkit-print-color-adjust:exact;print-color-adjust:exact}.badge,.kpi,.entrega-dest,tr:nth-child(even) td{-webkit-print-color-adjust:exact;print-color-adjust:exact}@page{size:landscape;margin:10mm}}' +
     '</style></head><body>' +
     '<div class="acciones no-print">' +
       '<button class="btn-p" onclick="window.print()">🖨 Imprimir / Guardar como PDF</button>' +
